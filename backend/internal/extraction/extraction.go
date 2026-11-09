@@ -46,3 +46,8 @@ type Strategy interface {
 	// terminates with an error. Calls with unknown usage leave CostCents nil.
 	Run(ctx context.Context, image []byte, mimeType string) (RunResult, error)
 }
+
+// DocumentStrategy extracts one receipt from text and/or ordered page images.
+type DocumentStrategy interface {
+	RunDocument(ctx context.Context, input llm.ReceiptInput) (RunResult, error)
+}

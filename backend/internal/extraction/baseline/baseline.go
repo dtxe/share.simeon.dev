@@ -35,7 +35,21 @@ func (s *Strategy) Name() string { return "baseline" }
 func (s *Strategy) MaxCalls() int { return openaicompat.MaxExtractionCalls }
 
 func (s *Strategy) Run(ctx context.Context, image []byte, mimeType string) (extraction.RunResult, error) {
-	result, err := s.LLM.ExtractReceipt(ctx, image, mimeType)
+	return s.RunDocument(ctx, llm.ReceiptInput{Images: []llm.ReceiptImage{{Data: image, MIMEType: mimeType}}})
+}
+func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (extraction.RunResult, error) {
+	if err := llm.ValidateReceiptInput(input); err != nil {
+		return extraction.RunResult{}, err
+	}
+	var result *llm.Result
+	var err error
+	if provider, ok := s.LLM.(llm.DocumentProvider); ok {
+		result, err = provider.ExtractDocument(ctx, input)
+	} else if input.Text == "" && len(input.Images) == 1 {
+		result, err = s.LLM.ExtractReceipt(ctx, input.Images[0].Data, input.Images[0].MIMEType)
+	} else {
+		return extraction.RunResult{}, errors.New("provider does not support receipt documents")
+	}
 	if err != nil {
 		var responseErr *llm.ResponseError
 		if errors.As(err, &responseErr) && len(responseErr.Attempts) > 0 {

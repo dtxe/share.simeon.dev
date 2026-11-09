@@ -26,3 +26,7 @@ func (p *Provider) Name() string { return "fireworks:" + p.model }
 func (p *Provider) ExtractReceipt(ctx context.Context, image []byte, mimeType string) (*llm.Result, error) {
 	return p.client.ExtractReceipt(ctx, image, mimeType)
 }
+
+func (p *Provider) ExtractDocument(ctx context.Context, input llm.ReceiptInput) (*llm.Result, error) {
+	return p.client.ExtractDocument(ctx, input)
+}

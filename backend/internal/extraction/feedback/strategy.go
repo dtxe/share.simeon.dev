@@ -43,7 +43,10 @@ func (s *Strategy) Name() string { return "feedback_retry" }
 func (s *Strategy) MaxCalls() int { return 4 }
 
 func (s *Strategy) Run(ctx context.Context, image []byte, mimeType string) (extraction.RunResult, error) {
-	first, err := s.Client.ExtractReceiptAttempt(ctx, image, mimeType)
+	return s.RunDocument(ctx, llm.ReceiptInput{Images: []llm.ReceiptImage{{Data: image, MIMEType: mimeType}}})
+}
+func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (extraction.RunResult, error) {
+	first, err := s.Client.ExtractDocumentAttempt(ctx, input)
 	if err != nil {
 		if calls := responseAttempts(err); len(calls) > 0 {
 			return extraction.RunResult{Attempts: s.buildCallAttempts(calls, err)}, err
@@ -75,7 +78,7 @@ func (s *Strategy) Run(ctx context.Context, image []byte, mimeType string) (extr
 	}
 
 	feedbackText := mismatchFeedback(extraction.SumItemsCents(first.Receipt.Items), first.Receipt.SubtotalCents)
-	second, err := s.Client.ExtractReceiptFeedback(ctx, image, mimeType, first.ToolCallID, first.RawArguments, feedbackText, s.MaxCalls()-len(first.Attempts))
+	second, err := s.Client.ExtractDocumentFeedback(ctx, input, first.ToolCallID, first.RawArguments, feedbackText, s.MaxCalls()-len(first.Attempts))
 	if err != nil {
 		// The first attempt is still a usable, if unreconciled, result — a
 		// retry-call failure (network blip, upstream error) shouldn't throw
@@ -149,7 +152,7 @@ func (s *Strategy) buildCallAttempts(calls []llm.Attempt, err error) []extractio
 
 func mismatchFeedback(computedCents, subtotalCents int64) string {
 	return fmt.Sprintf(
-		"Your extraction says the items sum to %s but the receipt's printed subtotal is %s — re-examine the image, "+
+		"Your extraction says the items sum to %s but the receipt's printed subtotal is %s — re-examine the receipt document, "+
 			"the most likely error is treating a line-total as a per-unit price on one or more items. Return corrected values.",
 		formatCents(computedCents), formatCents(subtotalCents))
 }

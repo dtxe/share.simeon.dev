@@ -4,7 +4,11 @@
 // (LLM_PROVIDER, LLM_BASE_URL, LLM_MODEL, LLM_API_KEY), not a code change.
 package llm
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 type ExtractedItem struct {
 	Name       string  `json:"name"`
@@ -56,4 +60,37 @@ type Result struct {
 type Provider interface {
 	ExtractReceipt(ctx context.Context, image []byte, mimeType string) (*Result, error)
 	Name() string
+}
+
+// ReceiptImage is one normalized image or receipt page.
+type ReceiptImage struct {
+	Data     []byte
+	MIMEType string
+}
+
+// ReceiptInput represents one receipt, including every PDF page in order.
+type ReceiptInput struct {
+	Text   string
+	Images []ReceiptImage
+}
+
+// DocumentProvider is optional; image-only providers remain compatible.
+type DocumentProvider interface {
+	ExtractDocument(ctx context.Context, input ReceiptInput) (*Result, error)
+}
+
+const MaxReceiptTextBytes = 1 << 20
+
+var ErrInvalidReceiptInput = errors.New("invalid receipt document")
+
+func ValidateReceiptInput(input ReceiptInput) error {
+	if len(input.Text) > MaxReceiptTextBytes || len(input.Images) > 5 || (strings.TrimSpace(input.Text) == "" && len(input.Images) == 0) {
+		return ErrInvalidReceiptInput
+	}
+	for _, image := range input.Images {
+		if len(image.Data) == 0 || len(image.Data) > 10<<20 || (image.MIMEType != "image/jpeg" && image.MIMEType != "image/png" && image.MIMEType != "image/webp") {
+			return ErrInvalidReceiptInput
+		}
+	}
+	return nil
 }
