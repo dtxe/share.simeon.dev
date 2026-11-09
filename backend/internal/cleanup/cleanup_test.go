@@ -22,7 +22,6 @@ func (f *fakeCleanupStore) DeleteExpiredOTPCodes(context.Context) (int64, error)
 func (f *fakeCleanupStore) DeleteExpiredWebauthnCeremonies(context.Context) (int64, error) {
 	return 0, nil
 }
-func (f *fakeCleanupStore) DeleteExpiredBillSessions(context.Context) (int64, error) { return 0, nil }
 func (f *fakeCleanupStore) ClaimReceiptDeletions(_ context.Context, limit int) ([]store.ReceiptDeletion, error) {
 	f.claimLimit = limit
 	return f.items, f.claimErr
