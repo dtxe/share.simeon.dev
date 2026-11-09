@@ -223,6 +223,7 @@ export const api = {
       }
       throw new ApiError(res.status, message || `Upload failed (HTTP ${res.status}).`)
     }
+    window.dispatchEvent(new Event('share:bill-changed'))
   },
   receiptUrl: (sessionId: string) => `/api/sessions/${enc(sessionId)}/receipt`,
 
