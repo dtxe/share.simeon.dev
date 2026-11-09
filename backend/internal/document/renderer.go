@@ -32,8 +32,16 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if len(args) == 0 {
+		return nil, ErrInvalid
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "HOME=/nonexistent"}
+	// The last argv entry is the server-generated input PDF. Fontconfig needs
+	// a writable cache even when system font caches exist; keep it inside this
+	// request's private tmpfs workspace so the read-only runtime stays usable
+	// and the cache is removed with the PDF on every exit path.
+	cacheDir := filepath.Dir(args[len(args)-1])
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "HOME=/nonexistent", "XDG_CACHE_HOME=" + cacheDir}
 	cmd.WaitDelay = RenderTimeout
 	stdout := &boundedBuffer{limit: MaxPageBytes}
 	stderr := &boundedBuffer{limit: 64 << 10}

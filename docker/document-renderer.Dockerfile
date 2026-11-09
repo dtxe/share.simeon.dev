@@ -8,7 +8,10 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/document-renderer 
 # Poppler is supplied by the maintained Alpine security repository. Rebuild
 # regularly to receive parser security fixes (do not freeze an old PDF parser).
 FROM alpine:3.22
-RUN apk add --no-cache poppler-utils \
+# Standard PDF fonts are often referenced rather than embedded in receipts.
+# Install metric-compatible fonts/cache at build time for the read-only runtime.
+RUN apk add --no-cache poppler-utils font-liberation \
+    && fc-cache -f \
     && addgroup -S -g 10001 renderer \
     && adduser -S -D -H -u 10001 -G renderer renderer
 COPY --from=build /out/document-renderer /document-renderer
