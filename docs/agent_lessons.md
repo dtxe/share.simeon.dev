@@ -13,6 +13,7 @@ Unconventional, easy-to-miss things future work on this repo should know. Ordina
 ## Docker / compose
 
 - **`docker-compose.override.yml`'s list-valued fields (`ports`, `volumes`, etc.) are unioned with the base file's, not replaced**, when both are loaded together (the default for `docker compose up`). Two services each publishing to the same host port across base+override will collide even though neither file alone looks wrong. Backend's dev-only port ended up as `8081` specifically to avoid colliding with the frontend prod image's `8080:80` mapping from the base file.
+- **Production deployment must explicitly select the base Compose file**: plain `docker compose up --build backend` loads the development override and can deploy Air instead of `/server`. Use `scripts/deploy.py` for local builds and its persisted image override for remote operations; see `docs/deployment.md`. VPS8 has about 2 GiB RAM and no swap: a 700 MiB, single-package Go build still failed compiling `go-redis`, so production compilation now stays local.
 - The target directory (`/srv/cher-app`) was **root-owned** at the very start (`drwxr-xr-x root root`) — needed a `sudo chown` before any scaffolding could happen. Worth an `ls -ld` check before assuming a fresh directory is writable.
 
 ### Image conversion

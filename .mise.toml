@@ -25,3 +25,7 @@ run = "cd frontend && pnpm test"
 [tasks.build]
 description = "Build production images"
 run = "docker compose -f docker-compose.yml build"
+
+[tasks.deploy]
+description = "Build production images locally, transfer over SSH, and roll VPS8"
+run = "./scripts/deploy.py"
