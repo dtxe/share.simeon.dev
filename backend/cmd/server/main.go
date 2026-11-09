@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,17 +19,20 @@ import (
 	"share/backend/internal/cleanup"
 	"share/backend/internal/config"
 	"share/backend/internal/db"
+	"share/backend/internal/document"
 	"share/backend/internal/email"
 	"share/backend/internal/extraction"
 	"share/backend/internal/extraction/baseline"
 	"share/backend/internal/extraction/feedback"
 	"share/backend/internal/httpapi"
 	"share/backend/internal/imageconverter"
+	"share/backend/internal/intake"
 	"share/backend/internal/llm"
 	"share/backend/internal/llm/fireworks"
 	"share/backend/internal/llm/openai"
 	"share/backend/internal/llm/openaicompat"
 	"share/backend/internal/ratelimit"
+	"share/backend/internal/receiptprocessing"
 	"share/backend/internal/receipts"
 	"share/backend/internal/store"
 )
@@ -67,12 +71,13 @@ func main() {
 	switch cfg.EmailProvider {
 	case "smtp":
 		emailProvider = &email.SMTPProvider{
-			Host:    cfg.SMTPHost,
-			Port:    cfg.SMTPPort,
-			User:    cfg.SMTPUser,
-			Pass:    cfg.SMTPPass,
-			From:    cfg.SMTPFrom,
-			TLSMode: cfg.SMTPTLSMode,
+			Host:     cfg.SMTPHost,
+			Port:     cfg.SMTPPort,
+			User:     cfg.SMTPUser,
+			Pass:     cfg.SMTPPass,
+			From:     cfg.SMTPFrom,
+			TLSMode:  cfg.SMTPTLSMode,
+			AuthMode: cfg.SMTPAuthMode,
 		}
 	default:
 		log.Fatalf("unknown EMAIL_PROVIDER %q", cfg.EmailProvider)
@@ -127,7 +132,39 @@ func main() {
 
 	cleanupCtx, stopCleanup := context.WithCancel(ctx)
 	defer stopCleanup()
-	go cleanup.Run(cleanupCtx, st, rs)
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		cleanup.Run(cleanupCtx, st, rs)
+	}()
+
+	var inbound http.Handler
+	if cfg.EmailIntakeEnabled {
+		documents := document.NewClient(cfg.DocumentRendererURL, 30*time.Second)
+		processing := &receiptprocessing.Service{Cfg: cfg, Store: st, RL: limiter, Extractor: extractor, Receipts: rs}
+		service := intake.New(pool, intake.Options{
+			Enabled:            true,
+			Recipient:          cfg.EmailIntakeRecipient,
+			WebhookKey:         cfg.ForwardEmailWebhookKey,
+			PreviousWebhookKey: cfg.ForwardEmailPreviousWebhookKey,
+			PublicBaseURL:      cfg.PublicBaseURL,
+			From:               cfg.SMTPFrom,
+		}, authManager, emailProvider.(email.Sender),
+			func(ctx context.Context, billID, text string, data []byte, mimeType string) (llm.ReceiptInput, string, error) {
+				return document.Prepare(ctx, rs, documents, billID, text, data, mimeType)
+			},
+			func(ctx context.Context, billID, ownerID string, input llm.ReceiptInput) error {
+				_, err := processing.ProcessDocument(ctx, billID, ownerID, input)
+				return err
+			})
+		inbound = http.HandlerFunc(service.HandleWebhook)
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			service.Run(cleanupCtx)
+		}()
+	}
 
 	router := httpapi.NewRouter(&httpapi.Server{
 		Pool:      pool,
@@ -138,6 +175,7 @@ func main() {
 		Extractor: extractor,
 		Store:     st,
 		Receipts:  rs,
+		Inbound:   inbound,
 	})
 
 	srv := &http.Server{
@@ -160,10 +198,18 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	<-sigCh
+	stopCleanup()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
+	}
+	done := make(chan struct{})
+	go func() { workers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-shutdownCtx.Done():
+		log.Printf("shutdown: background workers exceeded deadline")
 	}
 }

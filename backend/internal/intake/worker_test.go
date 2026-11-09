@@ -9,6 +9,14 @@ import (
 	"time"
 )
 
+func TestConfiguredAcceptsIPv6Loopback(t *testing.T) {
+	s := webhookService()
+	s.opts.PublicBaseURL = "http://[::1]:5173"
+	if !s.configured() {
+		t.Fatal("IPv6 loopback accepted by config must also enable the runtime")
+	}
+}
+
 func TestSMTPClassificationAndBackoff(t *testing.T) {
 	if !permanentSMTP(&textproto.Error{Code: 550, Msg: "rejected"}) || permanentSMTP(&textproto.Error{Code: 421, Msg: "later"}) || permanentSMTP(errors.New("network")) {
 		t.Fatal("SMTP failure classification")

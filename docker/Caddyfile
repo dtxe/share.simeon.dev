@@ -20,6 +20,13 @@
 	# regardless of how they're written below, so without explicit handle
 	# blocks, try_files would silently rewrite /api/* requests to
 	# /index.html before reverse_proxy ever got a chance to match them.
+	handle /api/inbound/forwardemail {
+		request_body {
+			max_size 33554432
+		}
+		reverse_proxy backend:8080
+	}
+
 	handle /api/* {
 		reverse_proxy backend:8080
 	}

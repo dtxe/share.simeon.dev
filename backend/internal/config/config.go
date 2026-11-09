@@ -61,6 +61,12 @@ type Config struct {
 	OTPVerifyRatePerIPPerHr  int
 	OTPHashPepper            string
 
+	EmailIntakeEnabled             bool
+	EmailIntakeRecipient           string
+	ForwardEmailWebhookKey         string
+	ForwardEmailPreviousWebhookKey string
+	DocumentRendererURL            string
+
 	EmailProvider string
 	SMTPHost      string
 	SMTPPort      int
@@ -68,6 +74,7 @@ type Config struct {
 	SMTPPass      string
 	SMTPFrom      string
 	SMTPTLSMode   string
+	SMTPAuthMode  string
 
 	LLMProvider                   string
 	LLMBaseURL                    string
@@ -295,6 +302,12 @@ func Load() (*Config, error) {
 		OTPVerifyRatePerIPPerHr:  getInt("OTP_VERIFY_RATE_PER_IP_PER_HOUR", 30),
 		OTPHashPepper:            getEnv("OTP_HASH_PEPPER", ""),
 
+		EmailIntakeEnabled:             getBool("EMAIL_INTAKE_ENABLED", false),
+		EmailIntakeRecipient:           getEnv("EMAIL_INTAKE_RECIPIENT", ""),
+		ForwardEmailWebhookKey:         getEnv("FORWARDEMAIL_WEBHOOK_KEY", ""),
+		ForwardEmailPreviousWebhookKey: getEnv("FORWARDEMAIL_PREVIOUS_WEBHOOK_KEY", ""),
+		DocumentRendererURL:            getEnv("DOCUMENT_RENDERER_URL", "http://document-renderer:8080"),
+
 		EmailProvider: getEnv("EMAIL_PROVIDER", "smtp"),
 		SMTPHost:      getEnv("SMTP_HOST", ""),
 		SMTPPort:      getInt("SMTP_PORT", 587),
@@ -302,6 +315,7 @@ func Load() (*Config, error) {
 		SMTPPass:      getEnv("SMTP_PASS", ""),
 		SMTPFrom:      getEnv("SMTP_FROM", ""),
 		SMTPTLSMode:   getEnv("SMTP_TLS_MODE", "starttls"),
+		SMTPAuthMode:  getEnv("SMTP_AUTH_MODE", "auto"),
 
 		LLMProvider:                getEnv("LLM_PROVIDER", "fireworks"),
 		LLMBaseURL:                 getEnv("LLM_BASE_URL", "https://api.fireworks.ai/inference/v1"),
@@ -375,17 +389,15 @@ func Load() (*Config, error) {
 		if cfg.OTPHashPepper == "" {
 			return nil, fmt.Errorf("OTP_HASH_PEPPER[_FILE] is required when EMAIL_OTP_ENABLED=true")
 		}
-		if cfg.EmailProvider != "smtp" {
-			return nil, fmt.Errorf("EMAIL_PROVIDER must be 'smtp', got %q", cfg.EmailProvider)
+	}
+	if cfg.EmailOTPEnabled || cfg.EmailIntakeEnabled {
+		if err := validateSMTP(cfg); err != nil {
+			return nil, err
 		}
-		if cfg.SMTPHost == "" || cfg.SMTPFrom == "" || cfg.SMTPUser == "" || cfg.SMTPPass == "" {
-			return nil, fmt.Errorf("SMTP_HOST, SMTP_FROM, SMTP_USER, and SMTP_PASS[_FILE] are required when EMAIL_OTP_ENABLED=true")
-		}
-		if cfg.SMTPPort <= 0 || cfg.SMTPPort > 65535 {
-			return nil, fmt.Errorf("SMTP_PORT must be between 1 and 65535")
-		}
-		if cfg.SMTPTLSMode != "starttls" && cfg.SMTPTLSMode != "smtps" {
-			return nil, fmt.Errorf("SMTP_TLS_MODE must be 'starttls' or 'smtps', got %q", cfg.SMTPTLSMode)
+	}
+	if cfg.EmailIntakeEnabled {
+		if err := validateEmailIntake(cfg); err != nil {
+			return nil, err
 		}
 	}
 

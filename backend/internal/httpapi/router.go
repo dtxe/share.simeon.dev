@@ -25,6 +25,7 @@ type Server struct {
 	Extractor extraction.Strategy
 	Store     *store.Store
 	Receipts  receipts.ReceiptStorage
+	Inbound   http.Handler
 }
 
 func NewRouter(s *Server) http.Handler {
@@ -43,6 +44,20 @@ func NewRouter(s *Server) http.Handler {
 	// retains the global per-IP limit. It only authorizes GET/HEAD receipt
 	// fetches and never provisions identity.
 	r.With(s.globalRateLimit).Method(http.MethodGet, "/internal/receipts/authorize", http.HandlerFunc(s.handleReceiptAuthorization))
+
+	// Server-to-server intake never runs browser Identify/CSRF middleware.
+	// Its own handler verifies an exact-body signature and durable admission.
+	r.Post("/api/inbound/forwardemail", func(w http.ResponseWriter, r *http.Request) {
+		if !s.Cfg.EmailIntakeEnabled || s.Inbound == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.Inbound.ServeHTTP(w, r)
+	})
+	// Login must also be reachable when anonymous accounts are disabled.
+	// Preserve CSRF and fail-closed rate controls without provisioning a user.
+	r.With(requireSameOrigin(s.Cfg), s.emailLinkRequestLimit).Post("/api/auth/email-link/request", s.handleEmailLinkRequest)
+	r.With(requireSameOrigin(s.Cfg), s.emailLinkVerifyLimit).Post("/api/auth/email-link/verify", s.handleEmailLinkVerify)
 
 	r.Route("/api", func(api chi.Router) {
 		// CSRF defense-in-depth: SameSite=Lax cookies alone aren't

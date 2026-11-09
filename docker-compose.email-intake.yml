@@ -1,0 +1,39 @@
+# Optional inbound-email services. Enable explicitly alongside the base file:
+# docker compose -f docker-compose.yml -f docker-compose.email-intake.yml up -d --build
+services:
+  backend:
+    environment:
+      EMAIL_INTAKE_ENABLED: "true"
+      FORWARDEMAIL_WEBHOOK_KEY_FILE: /run/secrets/forwardemail_webhook_key
+      DOCUMENT_RENDERER_URL: http://document-renderer:8080
+    secrets:
+      - forwardemail_webhook_key
+    depends_on:
+      document-renderer:
+        condition: service_healthy
+
+  document-renderer:
+    build:
+      context: .
+      dockerfile: docker/document-renderer.Dockerfile
+    networks:
+      conversion: {}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,nosuid,nodev,noexec
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 512m
+    cpus: "1.0"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+secrets:
+  forwardemail_webhook_key:
+    file: ./secrets/forwardemail_webhook_key.txt

@@ -15,6 +15,7 @@ type fakeCleanupStore struct {
 	ackErr         error
 	claimLimit     int
 	claimErr       error
+	emailSweep     bool
 }
 
 func (f *fakeCleanupStore) DeleteExpiredSessions(context.Context) (int64, error) { return 0, nil }
@@ -23,9 +24,21 @@ func (f *fakeCleanupStore) DeleteExpiredWebauthnCeremonies(context.Context) (int
 	return 0, nil
 }
 func (f *fakeCleanupStore) DeleteExpiredBillSessions(context.Context) (int64, error) { return 0, nil }
+func (f *fakeCleanupStore) CleanupEmailIntakes(context.Context) error {
+	f.emailSweep = true
+	return nil
+}
 func (f *fakeCleanupStore) ClaimReceiptDeletions(_ context.Context, limit int) ([]store.ReceiptDeletion, error) {
 	f.claimLimit = limit
 	return f.items, f.claimErr
+}
+
+func TestSweepIncludesEmailRetentionWithoutFeatureConfiguration(t *testing.T) {
+	s := &fakeCleanupStore{}
+	sweep(context.Background(), s, &fakeReceiptStorage{})
+	if !s.emailSweep {
+		t.Fatal("email retention must run even when intake admission is disabled")
+	}
 }
 
 func TestProcessQueueClaimFailureMakesNoStorageCalls(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"share/backend/internal/auth"
 	"share/backend/internal/email"
 	"share/backend/internal/llm"
+	"share/backend/internal/store"
 )
 
 type Options struct {
@@ -53,7 +54,7 @@ func New(pool *pgxpool.Pool, opts Options, auth *auth.Manager, sender email.Send
 
 func (s *Service) configured() bool {
 	u, err := url.Parse(s.opts.PublicBaseURL)
-	return s.opts.Enabled && s.opts.Recipient != "" && address(s.opts.From) != "" && s.opts.WebhookKey != "" && err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")) && u.RawQuery == "" && u.Fragment == "" && u.User == nil
+	return s.opts.Enabled && s.opts.Recipient != "" && address(s.opts.From) != "" && s.opts.WebhookKey != "" && err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) && u.RawQuery == "" && u.Fragment == "" && u.User == nil
 }
 
 func validSignature(raw []byte, signature string, keys ...string) bool {
@@ -228,36 +229,5 @@ func (s *Service) ProcessOnce(ctx context.Context) error {
 }
 
 func (s *Service) cleanup(ctx context.Context) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	// Stop instead of sending expired account-login links. Plaintext link tokens
-	// are erased on all terminal delivery paths; auth owns hash expiry cleanup.
-	if _, err = tx.Exec(ctx, `UPDATE email_outbox SET state='expired',token=NULL,terminal_at=now(),lease_token=NULL,lease_until=NULL WHERE state IN ('queued','sending') AND link_expires_at<=now()`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE email_intakes SET state='rejected',safe_reason='abandoned',terminal_at=now(),lease_token=NULL,lease_until=NULL WHERE state IN ('queued','processing') AND created_at<now()-interval '7 days'`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE email_intakes SET source_text='',source_data=NULL,source_mime='',sender='',recipient='',message_id='' WHERE source_expires_at<=now() AND (state IN ('finished','rejected')) AND (source_data IS NOT NULL OR source_text<>'' OR sender<>'' OR recipient<>'')`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE email_outbox SET recipient='',in_reply_to='' WHERE terminal_at<now()-interval '24 hours' AND (recipient<>'' OR in_reply_to<>'')`); err != nil {
-		return err
-	}
-	// Receipt telemetry can echo original email text. Keep accounting but purge
-	// raw upstream response bytes for intake bills after seven days.
-	if _, err = tx.Exec(ctx, `UPDATE extraction_attempts a SET raw_response=NULL FROM extraction_runs r,email_intakes i WHERE a.run_id=r.id AND r.session_id=i.bill_id AND i.created_at<now()-interval '7 days' AND a.raw_response IS NOT NULL`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `DELETE FROM users u USING email_intakes i WHERE u.id=i.temporary_owner_id AND i.created_at<now()-interval '7 days' AND u.email IS NULL AND NOT EXISTS(SELECT 1 FROM bill_sessions WHERE owner_user_id=u.id) AND NOT EXISTS(SELECT 1 FROM sessions WHERE user_id=u.id) AND NOT EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id=u.id)`); err != nil {
-		return err
-	}
-	// Thirty-day content-free tombstones cover redelivery and signed replay.
-	if _, err = tx.Exec(ctx, `DELETE FROM email_intakes WHERE created_at<now()-interval '30 days' AND state IN ('finished','rejected') AND NOT EXISTS(SELECT 1 FROM email_outbox o WHERE o.intake_id=email_intakes.id AND o.state IN ('queued','sending'))`); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return store.New(s.pool).CleanupEmailIntakes(ctx)
 }
