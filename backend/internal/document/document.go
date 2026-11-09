@@ -145,12 +145,12 @@ func Prepare(ctx context.Context, rs receipts.ReceiptStorage, renderer *Client, 
 	f, err := rs.Open(ctx, path)
 	if err == nil {
 		var normalized []byte
-		normalized, err = io.ReadAll(io.LimitReader(f, MaxPageBytes+1))
+		normalized, err = io.ReadAll(io.LimitReader(f, llm.MaxReceiptImageBytes+1))
 		closeErr := f.Close()
 		if err == nil {
 			err = closeErr
 		}
-		if err == nil && (len(normalized) == 0 || len(normalized) > MaxPageBytes) {
+		if err == nil && (len(normalized) == 0 || len(normalized) > llm.MaxReceiptImageBytes) {
 			err = ErrInvalid
 		}
 		if err == nil {

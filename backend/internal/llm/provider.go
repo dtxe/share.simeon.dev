@@ -81,6 +81,10 @@ type DocumentProvider interface {
 
 const MaxReceiptTextBytes = 1 << 20
 
+// Normalized JPEGs may be larger than their 10 MiB source uploads. This must
+// match the converter's 20 MiB output ceiling, not its source byte limit.
+const MaxReceiptImageBytes = 20 << 20
+
 var ErrInvalidReceiptInput = errors.New("invalid receipt document")
 
 func ValidateReceiptInput(input ReceiptInput) error {
@@ -88,7 +92,7 @@ func ValidateReceiptInput(input ReceiptInput) error {
 		return ErrInvalidReceiptInput
 	}
 	for _, image := range input.Images {
-		if len(image.Data) == 0 || len(image.Data) > 10<<20 || (image.MIMEType != "image/jpeg" && image.MIMEType != "image/png" && image.MIMEType != "image/webp") {
+		if len(image.Data) == 0 || len(image.Data) > MaxReceiptImageBytes || (image.MIMEType != "image/jpeg" && image.MIMEType != "image/png" && image.MIMEType != "image/webp") {
 			return ErrInvalidReceiptInput
 		}
 	}

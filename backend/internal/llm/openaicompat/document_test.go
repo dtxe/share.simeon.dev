@@ -65,7 +65,7 @@ func TestExtractDocumentRejectsBoundsBeforeCallingProvider(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++ }))
 	defer server.Close()
-	for _, input := range []llm.ReceiptInput{{}, {Text: strings.Repeat("x", llm.MaxReceiptTextBytes+1)}, {Images: make([]llm.ReceiptImage, 6)}, {Images: []llm.ReceiptImage{{Data: make([]byte, (10<<20)+1), MIMEType: "image/jpeg"}}}} {
+	for _, input := range []llm.ReceiptInput{{}, {Text: strings.Repeat("x", llm.MaxReceiptTextBytes+1)}, {Images: make([]llm.ReceiptImage, 6)}, {Images: []llm.ReceiptImage{{Data: make([]byte, llm.MaxReceiptImageBytes+1), MIMEType: "image/jpeg"}}}} {
 		if _, err := New(server.URL, "", "model").ExtractDocument(context.Background(), input); err == nil {
 			t.Error("accepted invalid document")
 		}

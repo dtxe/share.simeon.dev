@@ -250,8 +250,8 @@ func (s *Server) handleExtract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	imageBytes, err := io.ReadAll(io.LimitReader(f, receipts.MaxUploadBytes+1))
-	if err != nil || len(imageBytes) > receipts.MaxUploadBytes {
+	imageBytes, err := io.ReadAll(io.LimitReader(f, imageconverter.MaxOutputBytes+1))
+	if err != nil || len(imageBytes) > imageconverter.MaxOutputBytes {
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}

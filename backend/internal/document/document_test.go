@@ -183,6 +183,18 @@ func TestPrepareTextImageAndPDF(t *testing.T) {
 		t.Fatalf("PDF input=%+v path=%s err=%v", input, path, err)
 	}
 }
+func TestPrepareAcceptsNormalizedImageLargerThanSourceLimit(t *testing.T) {
+	normalized := make([]byte, (10<<20)+1)
+	rs := &fakeStorage{normalized: normalized}
+	input, path, err := Prepare(context.Background(), rs, nil, "bill", "", []byte("small source"), "image/png")
+	if err != nil || path == "" || len(input.Images) != 1 || len(input.Images[0].Data) != len(normalized) || len(rs.deleted) != 0 {
+		t.Fatalf("normalized output rejected: path=%q images=%d err=%v", path, len(input.Images), err)
+	}
+	if err := llm.ValidateReceiptInput(input); err != nil {
+		t.Fatalf("prepared normalized image cannot be extracted: %v", err)
+	}
+}
+
 func TestPrepareBoundsAndCompensation(t *testing.T) {
 	rs := &fakeStorage{openErr: errors.New("read failed")}
 	if _, path, err := Prepare(context.Background(), rs, nil, "bill", "", []byte("image"), "image/jpeg"); err == nil || path != "" || len(rs.deleted) != 1 {
