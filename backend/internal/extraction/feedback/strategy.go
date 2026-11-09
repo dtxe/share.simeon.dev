@@ -4,10 +4,10 @@
 // extracted subtotal doesn't reconcile against the sum of its items, a
 // second operation replays the first attempt as real conversation history and
 // points the model at the specific arithmetic discrepancy, asking it to
-// re-examine the image and correct it. MaxCalls() == 4 — each operation can
-// make an initial and calculator-final call; the second operation
-// only fires when the first one's subtotal check fails, so cost on the
-// common (already-correct) case matches baseline.
+// re-examine the image and correct it. MaxCalls() == 4 is shared across both
+// operations, including calculator and truncation recovery turns. Recovery may
+// consume a retry slot; an exhausted/failed retry falls back to the first receipt.
+// The second operation only fires on subtotal mismatch.
 package feedback
 
 import (
@@ -75,7 +75,7 @@ func (s *Strategy) Run(ctx context.Context, image []byte, mimeType string) (extr
 	}
 
 	feedbackText := mismatchFeedback(extraction.SumItemsCents(first.Receipt.Items), first.Receipt.SubtotalCents)
-	second, err := s.Client.ExtractReceiptFeedback(ctx, image, mimeType, first.ToolCallID, first.RawArguments, feedbackText)
+	second, err := s.Client.ExtractReceiptFeedback(ctx, image, mimeType, first.ToolCallID, first.RawArguments, feedbackText, s.MaxCalls()-len(first.Attempts))
 	if err != nil {
 		// The first attempt is still a usable, if unreconciled, result — a
 		// retry-call failure (network blip, upstream error) shouldn't throw

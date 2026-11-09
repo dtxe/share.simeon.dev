@@ -1,9 +1,7 @@
 // Package baseline is the strategy-shaped skin around today's extraction
-// behavior: one llm.Provider.ExtractReceipt operation (which may use two
-// provider turns for local calculator verification), subtotal check reported
-// via the shared extraction.CheckSubtotal helper. It changes zero behavior
-// versus the pre-strategy code path — it exists to prove the
-// extraction.Strategy abstraction before any real new strategy is built.
+// behavior: one llm.Provider.ExtractReceipt operation (up to three provider
+// turns including calculator and truncation recovery), subtotal check reported
+// via the shared extraction.CheckSubtotal helper.
 package baseline
 
 import (
@@ -13,6 +11,7 @@ import (
 
 	"share/backend/internal/extraction"
 	"share/backend/internal/llm"
+	"share/backend/internal/llm/openaicompat"
 )
 
 type Strategy struct {
@@ -33,7 +32,7 @@ func New(provider llm.Provider, modelName string, inputCostPer1KTokensCents, out
 
 func (s *Strategy) Name() string { return "baseline" }
 
-func (s *Strategy) MaxCalls() int { return 2 }
+func (s *Strategy) MaxCalls() int { return openaicompat.MaxExtractionCalls }
 
 func (s *Strategy) Run(ctx context.Context, image []byte, mimeType string) (extraction.RunResult, error) {
 	result, err := s.LLM.ExtractReceipt(ctx, image, mimeType)

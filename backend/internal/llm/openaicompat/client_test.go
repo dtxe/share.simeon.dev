@@ -257,7 +257,7 @@ func TestExtractReceiptFeedbackSendsFullHistory(t *testing.T) {
 
 	c := New(srv.URL, "test-key", "test-model")
 	priorArgs := json.RawMessage(`{"items":[{"name":"Pad Thai","priceCents":1200,"quantity":1}],"subtotalCents":1200}`)
-	result, err := c.ExtractReceiptFeedback(context.Background(), []byte("fake-jpeg-bytes"), "image/jpeg", "call_1", priorArgs, "items sum to $24 but subtotal is $12 — re-examine the image")
+	result, err := c.ExtractReceiptFeedback(context.Background(), []byte("fake-jpeg-bytes"), "image/jpeg", "call_1", priorArgs, "items sum to $24 but subtotal is $12 — re-examine the image", MaxExtractionCalls)
 	if err != nil {
 		t.Fatalf("ExtractReceiptFeedback: %v", err)
 	}
