@@ -70,6 +70,15 @@ func NewRouter(s *Server) http.Handler {
 
 		api.Post("/sessions", s.handleCreateSession)
 		api.Get("/me/bills", s.handleListMyBills)
+		api.Get("/me/tabs", s.handleTabList)
+		api.Post("/tabs", s.handleTabCreate)
+		api.Get("/tabs/{id}", s.handleTabGet)
+		api.Patch("/tabs/{id}", s.handleTabPatch)
+		api.Put("/tabs/{id}/people", s.handleTabPeople)
+		api.Delete("/tabs/{id}", s.handleTabDelete)
+		api.Post("/tabs/{id}/share", s.handleTabShare)
+		api.Post("/tabs/{id}/share/rotate", s.handleTabShare)
+		api.Delete("/tabs/{id}/share", s.handleTabShare)
 		api.Get("/sessions/{id}", s.handleGetSession)
 		api.Patch("/sessions/{id}", s.handleUpdateSession)
 		api.Delete("/sessions/{id}", s.handleDeleteSession)
@@ -93,6 +102,8 @@ func NewRouter(s *Server) http.Handler {
 		api.Head("/sessions/{id}/receipt", s.handleGetReceipt)
 		api.Post("/sessions/{id}/extract", s.handleExtract)
 	})
+
+	r.With(s.globalRateLimit).Get("/api/tab-view/{token}", s.handleTabPublic)
 
 	// Public, read-only share view — deliberately its own mount with no
 	// Identify middleware, so a view-token request can never touch
@@ -154,7 +165,7 @@ func cors(cfg *config.Config) func(http.Handler) http.Handler {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Access-Control-Allow-Credentials", "true")
 				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Requested-With, X-Anon-Session-Token")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Expose-Headers", "X-Anon-Session-Token")
 			}
 			if r.Method == http.MethodOptions {
