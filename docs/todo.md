@@ -132,6 +132,19 @@ Tracks progress against the approved plan (`docs/plan.md` is the original; `docs
 - [x] Race-safe receipt replacement and durable deletion outbox with retry/backoff — implemented in `a31f399`
 - [ ] Execute the production maintenance-window migration and cutover, including backup, OVH bucket policy/versioning review, smoke tests, and an explicitly recorded local-volume review window — see `docs/receipt-migration-runbook.md`
 
+## 15. Saved, editable, shareable Tabs
+- [x] History Bills/Tabs navigation, multi-bill creation, saved Tab discovery, explicit people matching with server-generated suggestions, metadata and membership editing, empty Tab states.
+- [x] Integer-cent aggregation of each bill's backend split result in a consistent snapshot; missing totals, signed allocation gaps and pending people remain visible instead of being redistributed or treated as final.
+- [x] Independent live public Tab links with get-or-create, confirmed rotation/revocation, polling, minimal public DTOs and no underlying bill access.
+- [x] Both account merge paths preserve Tabs and share tokens; source-session revocation remains intact. Identity changes replace the frontend query client and reject obsolete responses.
+- [x] Bill expiry removed globally (migration 0015); explicit owner bill deletion queues receipts atomically and cascades Tab memberships. Authentication/OTP/WebAuthn expiry and receipt replacement/outbox processing remain.
+- [x] Go suite and vet passed against isolated Postgres/Redis; race tests passed for API/auth/store/cleanup/split. Migration 0015 up/down/up preserved a historical bill and receipt pointer.
+- [x] Six frontend behavioral tests, production build and zero-warning lint passed. Tests cover matching, indexed history, identity-response races, editor completion, roster refresh and transient unmatched routes.
+- [x] Headed browser at 390×844: create/match exact totals, source-edit public polling, cookie-less public payload/privacy, stale-roster 409/reload, missing-total membership, notes, rotation/revocation of cached views, cancelled Back/Forward with retained drafts, accepted multi-entry Back, disabled controls during delayed save, bill deletion updating Tabs, empty Tab deletion preserving bills, logout clearing both owner lists.
+- [x] Opus reviewed plan/UX; Sol and GLM reviewed plan and implementation checkpoints. Review findings were corrected and re-reviewed; the browser-found transient-route crash has a regression test and passed the final targeted Sol review.
+
+See `docs/tabs-plan.md` for scope/contracts and `docs/design_decisions.md` for retention/identity/public-sharing rationale. No production deployment is part of this work.
+
 ## Final verification pass
 - [x] `docker compose up` full flow, zero login: create bill → receipt → extract → assign → breakdown → share link → incognito view — done live via curl (backend) and a real browser (frontend, agent-browser at 390×844); extract confirmed to fail gracefully (no `FIREWORKS_API_KEY` configured) rather than crash
 - [x] Second anon identity gets 404 on someone else's bill, not leakage — verified via curl (backend) and confirmed the public share view never exposes owner/session id regardless
