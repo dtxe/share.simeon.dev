@@ -3,6 +3,7 @@ import BillWorkspace from './screens/BillWorkspace'
 import SettleScreen from './screens/Settle'
 import HistoryScreen from './screens/History'
 import SharedView from './screens/SharedView'
+import { TabScreen, TabPeopleScreen, PublicTabScreen } from './screens/Tab'
 
 export default function App() {
   return (
@@ -10,6 +11,9 @@ export default function App() {
       <Route path="/">{() => <BillWorkspace key="new" />}</Route>
       <Route path="/bill/:id">{(p) => <BillWorkspace key={p.id} />}</Route>
       <Route path="/bill/:id/settle" component={SettleScreen} />
+      <Route path="/tab/:id/people" component={TabPeopleScreen} />
+      <Route path="/tab/:id" component={TabScreen} />
+      <Route path="/t/:token" component={PublicTabScreen} />
       <Route path="/history" component={HistoryScreen} />
       <Route path="/s/:token" component={SharedView} />
 
