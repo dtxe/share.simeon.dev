@@ -136,6 +136,7 @@ func TestTabsAPI(t *testing.T) {
 		t.Fatalf("suggestions: %+v", d.Suggestions)
 	}
 	path := "/api/tabs/" + d.ID
+	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "Empty", "personIds": []string{}}}}, 400)
 	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "notes": "bad\x00notes"}, 400)
 	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "title": "bad\x00title"}, 400)
 	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "bad\x00name", "personIds": people[:]}}}, 400)

@@ -381,7 +381,7 @@ func (s *Server) handleTabPeople(w http.ResponseWriter, r *http.Request) {
 	for i := range b.People {
 		g := &b.People[i]
 		g.Name = strings.TrimSpace(g.Name)
-		if !validTabString(g.Name, 50) || g.PersonIDs == nil || (g.ID != nil && !validUUID(*g.ID)) {
+		if !validTabString(g.Name, 50) || len(g.PersonIDs) == 0 || (g.ID != nil && !validUUID(*g.ID)) {
 			tabError(w, errTabInvalid)
 			return
 		}
