@@ -131,7 +131,7 @@ host/object returns 401/403/404 rather than bytes. Do not paste cookies or
 signed URLs into tickets or logs.
 
 Exercise a new upload, extraction, post-extraction compression, replacement
-upload, and an expiry cleanup. Confirm the compressed replacement is served,
+upload, and an explicit bill deletion. Confirm the compressed replacement is served,
 the old object is eventually deleted, and failed deletes remain queued for
 retry. `receipt_deletion_queue` is durable: cleanup claims due rows in
 batches, deletes with a bounded context, acknowledges success, and applies
@@ -142,7 +142,7 @@ is not discarded merely because a delete request timed out.
 Review bucket settings explicitly: no CORS is needed; public reads are
 prohibited; versioning and noncurrent-version lifecycle rules must be
 consciously configured and recorded. Do **not** apply an age rule that expires
-current receipt objects: bill expiry is independent and can be extended.
+current receipt objects: bills do not expire.
 
 ## Rollback and local-volume retention
 

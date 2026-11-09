@@ -2,18 +2,17 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"share/backend/internal/db"
 )
 
-// TEST_DATABASE_URL must point to a disposable database: cleanup deletes all
-// expired bills, not just the fixtures created by this test.
-func TestExpiredBillCleanupCascadesExtractionAttempts(t *testing.T) {
+func TestDeleteSessionQueuesReceiptAndCascades(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
-		t.Skip("set TEST_DATABASE_URL to a disposable Postgres database")
+		t.Skip("set TEST_DATABASE_URL to a disposable database")
 	}
 	if err := db.Migrate(url); err != nil {
 		t.Fatal(err)
@@ -24,43 +23,41 @@ func TestExpiredBillCleanupCascadesExtractionAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-
-	var expired, active, expiredPath string
-	for _, fixture := range []struct {
-		expiry string
-		id     *string
-	}{
-		{"now() - interval '1 day'", &expired},
-		{"now() + interval '1 day'", &active},
-	} {
-		if err := pool.QueryRow(ctx, `INSERT INTO bill_sessions (expires_at, receipt_image_path) VALUES (`+fixture.expiry+`, gen_random_uuid()::text) RETURNING id`).Scan(fixture.id); err != nil {
-			t.Fatal(err)
-		}
-		var run string
-		if err := pool.QueryRow(ctx, `INSERT INTO extraction_runs (session_id, strategy, status, max_calls, receipt_cap_cents, reserved_cents, attempt_count) VALUES ($1, 'test', 'success', 1, 0, 0, 1) RETURNING id`, *fixture.id).Scan(&run); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, `INSERT INTO extraction_attempts (run_id, attempt, provider, model, status) VALUES ($1, 1, 'test', 'test', 'success')`, run); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := pool.QueryRow(ctx, `SELECT receipt_image_path FROM bill_sessions WHERE id = $1`, expired).Scan(&expiredPath); err != nil {
+	var owner, other, bill, path, run string
+	if err = pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id`).Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(pool).DeleteExpiredBillSessions(ctx); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id`).Scan(&other); err != nil {
 		t.Fatal(err)
 	}
-	var expiredCount, activeCount, queuedCount, billsCount int
-	err = pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM extraction_attempts a JOIN extraction_runs r ON r.id = a.run_id WHERE r.session_id = $1),
-		(SELECT count(*) FROM extraction_attempts a JOIN extraction_runs r ON r.id = a.run_id WHERE r.session_id = $2),
-		(SELECT count(*) FROM receipt_deletion_queue WHERE path = $3),
-		(SELECT count(*) FROM bill_sessions WHERE id = $1)`, expired, active, expiredPath).Scan(&expiredCount, &activeCount, &queuedCount, &billsCount)
-	if err != nil {
+	defer pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1,$2)`, owner, other)
+	if err = pool.QueryRow(ctx, `INSERT INTO bill_sessions (owner_user_id, receipt_image_path, created_at, updated_at) VALUES ($1, gen_random_uuid()::text, now()-interval '10 years', now()-interval '10 years') RETURNING id, receipt_image_path`, owner).Scan(&bill, &path); err != nil {
 		t.Fatal(err)
 	}
-	if expiredCount != 0 || activeCount != 1 || queuedCount != 1 || billsCount != 0 {
-		t.Fatalf("expired attempts=%d, active attempts=%d, queued receipts=%d, expired bills=%d", expiredCount, activeCount, queuedCount, billsCount)
+	defer pool.Exec(ctx, `DELETE FROM receipt_deletion_queue WHERE path=$1`, path)
+	if err = pool.QueryRow(ctx, `INSERT INTO extraction_runs (session_id,strategy,status,max_calls,receipt_cap_cents,reserved_cents,attempt_count) VALUES ($1,'test','success',1,0,0,1) RETURNING id`, bill).Scan(&run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO extraction_attempts (run_id,attempt,provider,model,status) VALUES ($1,1,'test','test','success')`, run); err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool)
+	if err = s.DeleteSession(ctx, bill, other); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other owner: %v", err)
+	}
+	var count int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM bill_sessions WHERE id=$1`, bill).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("bill lost: %d %v", count, err)
+	}
+	if err = s.DeleteSession(ctx, bill, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteSession(ctx, bill, owner); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("repeat: %v", err)
+	}
+	var bills, attempts, queued int
+	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM bill_sessions WHERE id=$1), (SELECT count(*) FROM extraction_attempts WHERE run_id=$2), (SELECT count(*) FROM receipt_deletion_queue WHERE path=$3)`, bill, run, path).Scan(&bills, &attempts, &queued)
+	if err != nil || bills != 0 || attempts != 0 || queued != 1 {
+		t.Fatalf("bill=%d attempts=%d queued=%d err=%v", bills, attempts, queued, err)
 	}
 }

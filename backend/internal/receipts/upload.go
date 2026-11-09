@@ -116,8 +116,7 @@ func (s *LocalStorage) Open(ctx context.Context, relPath string) (io.ReadCloser,
 	return os.Open(filepath.Join(s.Dir, filepath.FromSlash(clean)))
 }
 
-// Delete removes a stored receipt (used by the cleanup sweep once its bill
-// has expired) and best-effort removes the now-possibly-empty per-session
+// Delete removes a queued receipt and best-effort removes the now-possibly-empty per-session
 // directory it lived in.
 func (s *LocalStorage) Delete(ctx context.Context, relPath string) error {
 	if err := ctx.Err(); err != nil {
