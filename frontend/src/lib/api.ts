@@ -110,7 +110,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getMe: () => request<{ email: string | null; hasEmail: boolean; hasPasskey: boolean; passkeysEnabled: boolean }>('/me'),
+  getMe: () => request<{ email: string | null; hasEmail: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),
   getMyBills: () => request<SessionSummary[]>('/me/bills'),
 
   beginPasskeyRegistration: () =>
@@ -182,6 +182,11 @@ export const api = {
     }
   },
   receiptUrl: (sessionId: string) => `/api/sessions/${enc(sessionId)}/receipt`,
+
+  requestEmailLink: (body: { email: string } | { priorToken: string }) =>
+    request<Record<string, never>>('/auth/email-link/request', { method: 'POST', body: JSON.stringify(body) }),
+  verifyEmailLink: (token: string, confirmSwitch = false) =>
+    request<{ billId?: string }>('/auth/email-link/verify', { method: 'POST', body: JSON.stringify({ token, confirmSwitch }) }),
 
   requestOtp: (email: string) => request<void>('/auth/otp/request', { method: 'POST', body: JSON.stringify({ email }) }),
   verifyOtp: (email: string, code: string) =>

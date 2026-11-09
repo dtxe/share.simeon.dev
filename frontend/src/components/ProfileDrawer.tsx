@@ -68,8 +68,13 @@ export function ProfileDrawer({
           {auth.stage === 'idle' && (
             <div className="flex flex-col gap-2">
               <Button variant="secondary" onClick={() => auth.setStage('email')}>
-                Add email
+                Add email with a code
               </Button>
+              {me?.emailLinksEnabled && (
+                <Button variant="secondary" onClick={() => { onOpenChange(false); navigate('/email-link') }}>
+                  Sign in with an email link
+                </Button>
+              )}
               {auth.passkeysSupported && (
                 <>
                   <Button variant="secondary" disabled={auth.busy !== null} onClick={() => void auth.runPasskey('register')}>

@@ -8,10 +8,11 @@ import (
 )
 
 type meResponse struct {
-	Email           *string `json:"email"`
-	HasEmail        bool    `json:"hasEmail"`
-	HasPasskey      bool    `json:"hasPasskey"`
-	PasskeysEnabled bool    `json:"passkeysEnabled"`
+	Email             *string `json:"email"`
+	HasEmail          bool    `json:"hasEmail"`
+	HasPasskey        bool    `json:"hasPasskey"`
+	PasskeysEnabled   bool    `json:"passkeysEnabled"`
+	EmailLinksEnabled bool    `json:"emailLinksEnabled"`
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -39,9 +40,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(meResponse{
-		Email:           email,
-		HasEmail:        email != nil,
-		HasPasskey:      hasPasskey,
-		PasskeysEnabled: s.Cfg.PasskeyAccountsEnabled,
+		Email:             email,
+		HasEmail:          email != nil,
+		HasPasskey:        hasPasskey,
+		PasskeysEnabled:   s.Cfg.PasskeyAccountsEnabled,
+		EmailLinksEnabled: s.Cfg.EmailIntakeEnabled,
 	})
 }

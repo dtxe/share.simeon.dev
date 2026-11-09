@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "pnpm run build && pnpm run lint",
+    "test": "node --experimental-strip-types --test tests/*.test.ts && pnpm run build && pnpm run lint",
     "lint": "oxlint",
     "preview": "vite preview"
   },

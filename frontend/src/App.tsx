@@ -3,6 +3,7 @@ import BillWorkspace from './screens/BillWorkspace'
 import SettleScreen from './screens/Settle'
 import HistoryScreen from './screens/History'
 import SharedView from './screens/SharedView'
+import EmailLink from './screens/EmailLink'
 
 export default function App() {
   return (
@@ -11,6 +12,7 @@ export default function App() {
       <Route path="/bill/:id">{(p) => <BillWorkspace key={p.id} />}</Route>
       <Route path="/bill/:id/settle" component={SettleScreen} />
       <Route path="/history" component={HistoryScreen} />
+      <Route path="/email-link" component={EmailLink} />
       <Route path="/s/:token" component={SharedView} />
 
       <Route path="/bill/:id/people">{(p) => <Redirect to={`/bill/${p.id}`} />}</Route>
