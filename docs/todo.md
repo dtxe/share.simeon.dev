@@ -132,6 +132,23 @@ Tracks progress against the approved plan (`docs/plan.md` is the original; `docs
 - [x] Race-safe receipt replacement and durable deletion outbox with retry/backoff — implemented in `a31f399`
 - [ ] Execute the production maintenance-window migration and cutover, including backup, OVH bucket policy/versioning review, smoke tests, and an explicitly recorded local-volume review window — see `docs/receipt-migration-runbook.md`
 
+## 15. Email receipt intake
+- [x] Signed Forward Email webhook, strict recipient/DMARC/loop checks, bounded
+  text/HTML/image/PDF source selection and durable deduplicated Postgres admission
+- [x] Fenced asynchronous extraction and SMTP outbox, conservative interrupted-call
+  recovery, sender/global quotas, payload/token/telemetry retention and cleanup
+  independent of the admission feature flag
+- [x] Shared atomic extraction service, text/ordered-page model inputs, hardened
+  five-page PDF renderer, first-page preview and normalized-image compatibility
+- [x] Account-wide single-use 20-minute email links with explicit scan-safe browser
+  confirmation, transactional session rotation/anonymous merge, authenticated-account
+  switch confirmation and mailbox-bound expired-link recovery
+- [x] Provider-independent generic TLS SMTP, optional no-AUTH TLS relay, feature-gated
+  configuration/Compose overlay and `docs/email-intake-runbook.md`
+- [ ] Confirm hosted Forward Email payload/delivery and the selected production SMTP
+  relay end to end after operator-approved provider/DNS configuration and deployment;
+  local fake-boundary and headed-browser tests do not claim hosted delivery
+
 ## Final verification pass
 - [x] `docker compose up` full flow, zero login: create bill → receipt → extract → assign → breakdown → share link → incognito view — done live via curl (backend) and a real browser (frontend, agent-browser at 390×844); extract confirmed to fail gracefully (no `FIREWORKS_API_KEY` configured) rather than crash
 - [x] Second anon identity gets 404 on someone else's bill, not leakage — verified via curl (backend) and confirmed the public share view never exposes owner/session id regardless

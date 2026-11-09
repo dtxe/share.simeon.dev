@@ -1,22 +1,24 @@
 # Email receipt intake
 
-Status: proposed implementation plan; no application changes yet.
+Status: implemented, with account-wide email sign-in approved after the initial
+proposal. Historical staging/preview proposals below are not an as-built contract;
+see `../email-intake-runbook.md` and `../design_decisions.md` for shipped behavior.
 
 ## Goal and proposed MVP
 
 Forward a receipt to a configured address, such as `receipts@share.simeon.dev`.
 Share reads a receipt in the message body, an inline image, an attached image,
 or a PDF, creates a draft bill, and emails back **“Review and split”**. Opening
-that link lets the recipient claim the draft, correct items, add people, assign
+that link lets the recipient sign in, open the draft, correct items, add people, assign
 shares, and generate the existing read-only share link.
 
 - Inbound: Forward Email HTTPS webhook, not a mailbox poller or SMTP server.
 - Outbound: any standards-compatible SMTP relay, independently configured from
   Forward Email. Keep mandatory TLS (STARTTLS or implicit TLS).
-- No account creation or login required in the default anonymous mode.
+- No pre-existing account or separate OTP required; redeeming the reply signs in.
 - One email creates at most one bill. A multi-page PDF may represent one receipt.
-- Do not publish the receipt automatically. The reply contains a private claim
-  link; public sharing remains an explicit action in the existing workspace.
+- Do not publish the receipt automatically. The reply contains a short-lived
+  account sign-in link; public sharing remains an explicit workspace action.
 - Failure to extract should still produce an editable draft where safe, with
   clear instructions to correct items or upload another receipt.
 
@@ -32,7 +34,7 @@ Existing browser PDF upload need not ship with inbound PDF support.
 | Delivery | `backend/internal/email`: `SendOTP`, generic SMTP transport | General message sending and receipt-ready/failure templates; preserve OTP behavior |
 | Extraction | `internal/extraction`, `internal/llm`: one image input | Typed text/multi-image document input; preserve schema, recovery, accounting and call bounds |
 | Orchestration | `internal/httpapi/receipt.go`: accounting, persistence and compression in handler | Shared receipt-processing service callable by HTTP and workers |
-| Identity | `internal/auth`: anonymous users, OTP/passkey upgrade, owner-scoped queries | Bill-scoped, one-time draft claim; no implicit account login |
+| Identity | `internal/auth`: anonymous users, OTP/passkey upgrade, owner-scoped queries | Account-wide, short-lived email sign-in with explicit redemption |
 | Storage | `internal/receipts`: normalized JPEG in private local/S3 storage, deletion outbox | Private short-lived intake payloads and PDF rendering; preserve authorized receipt serving |
 | UI | `frontend/src/screens/BillWorkspace.tsx`, existing share drawer | Claim landing/confirmation and intake status; reuse editing/sharing screens |
 | Routing | `internal/httpapi/router.go`, `docker/Caddyfile` | Separate signed webhook route; browser claim APIs retain normal CSRF protections |
@@ -49,13 +51,13 @@ Forward Email
 Postgres-backed worker
   -> select receipt source and normalize text/images/PDF
   -> create one private draft and process with shared extraction service
-  -> commit bill result + private claim + outbound outbox row
+  -> commit bill result + one-use account sign-in + outbound outbox row
 
 SMTP outbox worker
   -> send Review and split email, retry transient delivery failures
 
 Recipient
-  -> /intake#token=... -> explicit claim POST -> /bill/:id
+  -> /email-link#token=... -> explicit sign-in POST -> /bill/:id
   -> review, assign, settle -> existing /s/:viewToken when explicitly shared
 ```
 
@@ -165,36 +167,33 @@ re-execution. Treat ambiguous spend conservatively and finish with a usable
 manual-review draft unless a bounded retry is explicitly budgeted. Delivery
 retries must never rerun extraction.
 
-## 3. Private draft claim, not account-wide magic login
+## 3. Account-wide email sign-in (approved revision)
 
-The sender's email header is not proof of account ownership—even when the
-webhook is signed. Do not find an existing user by that address and issue a
-session for that account. Do not attach/merge email identities during ingestion.
+Mailbox possession is equivalent to the existing email OTP proof. The inbound
+sender header alone is not: do not attach an account or issue a browser session
+until the recipient explicitly redeems the mailed token.
 
-- Create each intake draft under a temporary owner without an authenticated
-  browser session. The worker does not create a public view token.
-- Generate a random 256-bit claim token, store its hash, scope it to exactly one
-  draft, and expire it 7 days after the reply is queued. Retain the sendable
-  token only in the protected outbox payload until delivery/expiry.
-- Put the token in a URL fragment, remove it from browser history immediately,
-  and keep it in memory until submission. No token in access logs, analytics,
-  referrers or error reports. Claim responses use `Cache-Control: no-store`.
-- GET only renders a generic landing page; it never consumes the token. Require
-  an explicit “Open this bill” action and same-origin CSRF-protected POST so
-  mail link scanners/prefetchers cannot claim it by fetching a URL.
-- On POST, atomically consume the token and transfer only this bill to the
-  current browser identity. Concurrent claim attempts have one winner. An
-  already-signed-in user imports the bill without changing accounts or moving
-  any existing history. Anonymous-disabled mode requires normal login first.
-- Once claimed, editing uses the current owner/session checks; the token grants
-  no recurring edit or account access. A refresh uses the current session;
-  a different device must use existing account recovery, not replay the claim.
-- OTP/passkey history recovery remains an optional separate action. Warn that
-  forwarding the private reply before claiming gives its holder the draft.
+- Create an intake draft under a temporary owner; never create a public view token.
+- Generate a random 256-bit, hash-stored, single-use **20-minute sign-in token**,
+  associated with the recipient and draft. The outbox temporarily holds the raw
+  link only as necessary for delivery. Warn that it grants whole-account access.
+- Use `/email-link#token=...`, strip the fragment immediately, retain it in memory,
+  and consume only after an explicit confirmation and CSRF-protected POST.
+  Ordinary GET/prefetch must not sign in. Responses must be `no-store`.
+- Redemption atomically consumes the token, resolves/creates the email identity,
+  imports the draft, merges only anonymous browser history, revokes the previous
+  session and issues a fresh session. Never merge a different authenticated
+  account; require explicit account-switch confirmation instead.
+- Concurrent redemptions have one winner; a failed transaction does not burn the
+  token. Sign-in works even with anonymous accounts disabled.
+- Expired links can request a fresh message to the same proven token's recipient,
+  preserving its draft association without accepting arbitrary bill IDs.
+- Existing OTP/passkey recovery remains available. Public sharing stays a
+  separate read-only capability; never forward the private sign-in email.
 
-Expire unclaimed drafts on a short schedule (proposed: 7 days after claim-link
-expiry), clean up temporary owner rows, and keep claimed bills on the existing
-bill lifecycle. Use the existing deletion outbox for associated receipt objects.
+Temporary drafts, account-link rows and original intake payloads have explicit
+expiry cleanup; claimed bills retain the existing bill lifecycle. Receipt object
+deletion continues through the existing durable outbox.
 
 ## 4. Provider-neutral SMTP replies
 
@@ -235,8 +234,8 @@ Add migrations with up/down pairs under `backend/internal/db/migrations`:
 - `email_intakes`: dedupe key, recipient, sender, bounded trusted auth metadata,
   payload reference/digest, source selection, bill ID, processing state,
   attempt/lease/backoff fields, safe error category and expiry timestamps.
-- `bill_claims`: bill ID, unique token hash, expiry, consumed timestamp; redemption
-  and bill transfer happen in one transaction.
+- `email_links`: recipient, optional bill ID, unique token hash, short expiry and
+  consumed timestamp; account sign-in and draft import happen in one transaction.
 - `email_outbox`: unique logical message key per intake/type, stable Message-ID,
   protected template payload, delivery state, attempts, lease/backoff and expiry.
 
@@ -311,7 +310,7 @@ changes, deployment and live infrastructure actions require operator confirmatio
 ## Defaults to confirm before implementation
 
 - Exact intake address and outbound From/Reply-To identities.
-- One private claim link, with public sharing only after review (recommended).
-- Bill-scoped import rather than automatic account-wide login (recommended).
-- Five-page PDF limit, seven-day claim lifetime and proposed retention windows.
+- One private sign-in link, with public sharing only after review (implemented).
+- Account-wide email sign-in was approved, replacing bill-scoped import.
+- Five-page PDF limit, 20-minute sign-in lifetime and proposed retention windows.
 - Policy for legitimate mail that cannot pass the validated DMARC/ARC gate.

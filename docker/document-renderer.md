@@ -9,6 +9,11 @@ egress-capable network. The backend reaches `/render` on port 8080. No secrets,
 cloud credentials, shell invocation, caller filenames, or arbitrary CLI options
 are passed to Poppler. Its minimal environment also omits proxy variables.
 
+Liberation fonts and system caches are installed at build time for PDFs referencing
+standard fonts without embedding them. `XDG_CACHE_HOME` points inside the generated
+per-request workspace so Fontconfig can operate with a read-only root filesystem;
+that cache is deleted with the source PDF, never retained across requests.
+
 The service limits each request to 10 MiB, 5 pages, 30 seconds, one concurrent
 render, 3000 pixels per side / 9 MP per page, 10 MiB per JPEG. It rejects encrypted
 PDFs even with an empty password. Temporary PDFs are deleted on all exit paths;

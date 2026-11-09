@@ -25,6 +25,44 @@ Went through several rounds of direction before landing here — earlier sketche
 - **OTP merge behavior is decisive, not a menu**: verifying an email with no prior owner just attaches it to the current row in place. Verifying an email that's already attached to a *different* row (e.g. a second device with its own anonymous history) triggers an automatic merge — advisory-locked transaction, folds the second row's bills/credentials/sessions onto the first, deletes the now-empty row. No manual reconciliation UI.
 - **Public share links stay a separate mechanism**: a 128-bit `crypto/rand` view token (`bv_` prefix) is stored alongside its SHA-256 lookup hash so owners can retrieve an existing URL. The regular share operation is get-or-create; an explicit, confirmed rotation replaces the token and invalidates all earlier URLs. Legacy hash-only links remain active but cannot be displayed or replaced without that confirmation. Public routes remain isolated from session/auth machinery. Edit access, by contrast, is just "does my session's `user_id` match `bill_sessions.owner_user_id`" — no bearer edit-token needed once real per-request identity exists.
 
+## Email receipt intake and account-wide sign-in
+- Forward Email posts signed JSON to a separate `/api/inbound/forwardemail` mount,
+  outside browser Identify/CSRF. Exact-body HMAC verification, recipient matching,
+  provider-attested aligned DMARC and loop suppression precede durable admission.
+  ARC-only mail fails closed because the provider payload does not expose trusted
+  ARC-sealer policy. Outbound delivery is independently configurable generic SMTP
+  with mandatory verified TLS; a trusted TLS relay may explicitly disable AUTH.
+- Email ingestion is not authentication. A private draft has a temporary owner;
+  only redeeming a 256-bit, hash-stored, single-use **20-minute email sign-in link**
+  proves mailbox access. The operator approved whole-account access because this
+  is equivalent to existing OTP proof, superseding the initial bill-only claim
+  proposal. Replies warn not to forward private sign-in links. Public sharing is
+  still a separate explicit read-only capability.
+- The fragment token is removed from browser history and retained only in memory.
+  GET/prefetch does not redeem it; a CSRF-protected explicit confirmation does.
+  Consumption, target-account resolution, draft import, anonymous-only merge and
+  session rotation are transactional. A different authenticated account requires
+  explicit switch confirmation and is never merged. Expired-link recovery derives
+  the mailbox/draft from the prior token, not a caller-provided bill ID.
+- Postgres holds bounded source bytes, intake jobs and the SMTP outbox; Redis stays
+  ephemeral counters. This is simpler than adding a second staging-object lifecycle
+  at the app's scale. Admission bounds queue size and retained source bytes. Jobs
+  use fenced leases and checkpoint before paid work; ambiguous interrupted calls
+  become manual-review drafts instead of unbounded automatic paid retries.
+  SMTP retries reuse Message-ID but cannot promise exactly-once inbox delivery.
+- Text and ordered image pages use the same extraction schema, call bounds,
+  accounting and recovery as browser images. PDFs render in a separate hardened
+  Poppler sidecar (five pages, 10 MiB, 30 seconds, concurrency one); image-converter
+  PDF delegates stay disabled. Extraction sees all pages; the bill preview retains
+  only the first page. Source upload bounds and the existing **20 MiB normalized
+  image output** bound are distinct.
+- Original intake payloads are scheduled for purge after 24 hours terminal/7 days
+  abandoned; dedupe tombstones last 30 days and raw intake model responses 7 days.
+  Global cleanup also runs with intake disabled, clamps unclaimed draft expiry to
+  7 days even after interrupted processing, and prunes expired sign-in history.
+  Redeemed bills receive the usual 60-day lifecycle. See `email-intake-runbook.md`
+  for configuration, limits, operational verification and retention cadence.
+
 ## LLM integration
 - **Provider interface** (`internal/llm.Provider`), not a hardcoded Fireworks call — `fireworks/` is the default impl, `openai/` is a sibling proving swappability (Fireworks' endpoint is OpenAI-wire-compatible, so this costs little).
 - Default model: `accounts/fireworks/models/kimi-k2p7-code` via Fireworks' `chat/completions`, image sent as base64 `image_url` content part, and a forced `extract_receipt` tool call used for reliable structured extraction (restaurant name, date, totals, items) instead of prompt+regex parsing. MiniMax M3 remains a supported Fireworks model option.
