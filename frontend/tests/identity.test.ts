@@ -38,3 +38,16 @@ test('identity transition rejects a delayed old-owner mutation and isolates roll
     globalThis.window = originalWindow
   }
 })
+
+test('a delayed editor success cannot navigate after unmount or identity switch', async () => {
+  let mounted = true
+  const owner = identityGeneration()
+  let resolveSave!: () => void
+  const save = new Promise<void>(resolve => { resolveSave = resolve })
+  let navigations = 0
+  const completion = save.then(() => { if (isOwnerActive(owner, mounted)) navigations++ })
+  mounted = false
+  resolveSave()
+  await completion
+  assert.equal(navigations, 0)
+})
