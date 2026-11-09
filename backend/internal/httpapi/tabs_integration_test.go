@@ -10,12 +10,16 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 
 	"share/backend/internal/auth"
 	"share/backend/internal/config"
 	"share/backend/internal/db"
+	"share/backend/internal/ratelimit"
 )
 
 func TestTabsAPI(t *testing.T) {
@@ -86,6 +90,9 @@ func TestTabsAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err = pool.Exec(ctx, `UPDATE bill_sessions SET notes='private-source-note',view_token_hash=decode('abcd','hex'),share_token='bv_private_bill_token' WHERE id=$1`, bills[0]); err != nil {
+		t.Fatal(err)
+	}
 	var people [3]string
 	for i := range people {
 		bill := bills[0]
@@ -135,8 +142,16 @@ func TestTabsAPI(t *testing.T) {
 	if d.Totals.Mapped != 101 || d.Totals.Pending != 0 || d.People[0].Owed != 51 {
 		t.Fatalf("mapped: %+v", d)
 	}
-	// Renames preserve confirmed mappings; rejected replacements are atomic.
+	// Explicitly grouping two people from one bill combines its contribution.
 	mappedID := d.People[0].ID
+	rec = call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"id": mappedID, "name": "Combined", "personIds": people[:]}}}, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.People) != 1 || d.People[0].Owed != 101 || len(d.People[0].Contributions) != 2 || d.People[0].Contributions[0].Owed != 101 {
+		t.Fatalf("uncombined contribution: %+v", d.People)
+	}
+	// Renames preserve confirmed mappings; rejected replacements are atomic.
 	if _, err = pool.Exec(ctx, `UPDATE people SET name='Renamed' WHERE id=$1`, people[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +202,7 @@ func TestTabsAPI(t *testing.T) {
 	if pub.Header().Get("Set-Cookie") != "" || pub.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("public identity/cache leak")
 	}
-	for _, secret := range append(append([]string{d.ID, link.Token}, bills[:]...), people[:]...) {
+	for _, secret := range append(append([]string{d.ID, link.Token, "private-source-note", "bv_private_bill_token"}, bills[:]...), people[:]...) {
 		if strings.Contains(pub.Body.String(), secret) {
 			t.Fatalf("public leak %q: %s", secret, pub.Body.String())
 		}
@@ -222,9 +237,38 @@ func TestTabsAPI(t *testing.T) {
 	if len(d.Bills) != 0 || len(d.BillPeople) != 0 {
 		t.Fatal("empty membership not saved")
 	}
+	rec = call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "billIds": []string{bills[0]}}, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Bills) != 1 || len(d.BillPeople) != 2 {
+		t.Fatalf("one-bill saved tab invalid: %+v", d)
+	}
+	list := call("GET", "/api/me/tabs", ownerToken, nil, 200)
+	var items []struct {
+		ID        string `json:"id"`
+		BillCount int    `json:"billCount"`
+	}
+	if err = json.Unmarshal(list.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != d.ID || items[0].BillCount != 1 {
+		t.Fatalf("tab list: %s", list.Body.String())
+	}
+	if _, err = pool.Exec(ctx, `DELETE FROM bill_sessions WHERE id=$1`, bills[0]); err != nil {
+		t.Fatal(err)
+	}
+	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "title": "stale after bill deletion"}, 409)
+	rec = call("GET", path, ownerToken, nil, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Bills) != 0 || len(d.BillPeople) != 0 {
+		t.Fatal("source bill deletion did not leave an empty saved tab")
+	}
 	call("DELETE", path, ownerToken, nil, 204)
 	var count int
-	if err = pool.QueryRow(ctx, `SELECT count(*) FROM bill_sessions WHERE id=$1`, bills[0]).Scan(&count); err != nil || count != 1 {
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM bill_sessions WHERE id=$1`, bills[1]).Scan(&count); err != nil || count != 1 {
 		t.Fatal("deleting tab deleted bill")
 	}
 }
@@ -377,5 +421,169 @@ func TestTabSnapshotAccountingAndIsolation(t *testing.T) {
 	}
 	if len(filtered.Bills) != 3 || filtered.Totals.Allocated != 0 {
 		t.Fatal("foreign bill exposed in public snapshot")
+	}
+}
+
+func TestTabPublicInvalidTokenThrottling(t *testing.T) {
+	dbURL, redisURL := os.Getenv("TEST_DATABASE_URL"), os.Getenv("TEST_REDIS_URL")
+	if dbURL == "" || redisURL == "" {
+		t.Skip("set disposable TEST_DATABASE_URL and TEST_REDIS_URL")
+	}
+	if err := db.Migrate(dbURL); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := db.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	limiter, err := ratelimit.New(redisURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = limiter.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{RateLimitsEnabled: true, AnonAccountsEnabled: true, AnonIdentityTransport: "cookie", AnonSessionCookieName: "anon", AnonSessionTTLDays: 30}
+	manager, err := auth.NewManager(pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(&Server{Pool: pool, Cfg: cfg, Auth: manager, RL: limiter})
+	host := "tabs-test-" + uuid.NewString()
+	opts, err := redis.ParseURL(redisURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := redis.NewClient(opts)
+	t.Cleanup(func() { _ = client.Del(ctx, "rl:global:"+host, "rl:bad_view_token:"+host).Err(); _ = client.Close() })
+	for i := 0; i < 31; i++ {
+		req := httptest.NewRequest("GET", "/api/tab-view/tv_bad", nil)
+		req.RemoteAddr = host + ":1234"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		want := 404
+		if i == 30 {
+			want = 429
+		}
+		if rec.Code != want || rec.Header().Get("Set-Cookie") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("request %d: status=%d headers=%v", i, rec.Code, rec.Header())
+		}
+	}
+}
+
+func TestTabOwnershipWritesSerializeWithMerge(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("set TEST_DATABASE_URL to a disposable database")
+	}
+	if err := db.Migrate(url); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := db.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cfg := &config.Config{AnonIdentityTransport: "header", AnonSessionHeaderName: "X-Session", SessionTouchMinIntervalHr: 24}
+	manager, err := auth.NewManager(pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(&Server{Pool: pool, Cfg: cfg, Auth: manager})
+	for _, operation := range []string{"create", "membership"} {
+		t.Run(operation, func(t *testing.T) {
+			var source, target, tab string
+			for _, p := range []*string{&source, &target} {
+				if err := pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id::text`).Scan(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				_, _ = pool.Exec(ctx, `DELETE FROM tabs WHERE owner_user_id IN ($1,$2)`, source, target)
+				_, _ = pool.Exec(ctx, `DELETE FROM bill_sessions WHERE owner_user_id IN ($1,$2)`, source, target)
+				_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1,$2)`, source, target)
+			})
+			bills := make([]string, 2)
+			for i := range bills {
+				if err := pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id) VALUES($1) RETURNING id::text`, source).Scan(&bills[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			token := "race-" + source
+			hash := sha256.Sum256([]byte(token))
+			if _, err := pool.Exec(ctx, `INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '1 day')`, source, hash[:]); err != nil {
+				t.Fatal(err)
+			}
+			method, path := "POST", "/api/tabs"
+			body := map[string]any{"title": "Race", "billIds": bills}
+			if operation == "membership" {
+				if err := pool.QueryRow(ctx, `INSERT INTO tabs(owner_user_id,title) VALUES($1,'Existing') RETURNING id::text`, source).Scan(&tab); err != nil {
+					t.Fatal(err)
+				}
+				tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+				if err != nil {
+					t.Fatal(err)
+				}
+				d, err := tabSnapshot(ctx, tx, tab, source, "")
+				_ = tx.Rollback(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				method, path = "PATCH", "/api/tabs/"+tab
+				body = map[string]any{"revision": d.Revision, "billIds": bills}
+			}
+			merge, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer merge.Rollback(ctx)
+			if _, err = merge.Exec(ctx, `SELECT id FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE`, source, target); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+			req.Header.Set("X-Session", token)
+			req.Header.Set("X-Requested-With", "test")
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { rec := httptest.NewRecorder(); router.ServeHTTP(rec, req); done <- rec }()
+			select {
+			case rec := <-done:
+				t.Fatalf("write did not wait for owner lock: %d %s", rec.Code, rec.Body.String())
+			case <-time.After(100 * time.Millisecond):
+			}
+			if _, err = merge.Exec(ctx, `UPDATE bill_sessions SET owner_user_id=$2 WHERE owner_user_id=$1`, source, target); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = merge.Exec(ctx, `UPDATE tabs SET owner_user_id=$2 WHERE owner_user_id=$1`, source, target); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = merge.Exec(ctx, `DELETE FROM users WHERE id=$1`, source); err != nil {
+				t.Fatal(err)
+			}
+			if err = merge.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case rec := <-done:
+				if rec.Code != 400 && rec.Code != 401 && rec.Code != 404 && rec.Code != 409 {
+					t.Fatalf("unexpected post-merge write: %d %s", rec.Code, rec.Body.String())
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("write remained blocked")
+			}
+			var bad int
+			if err = pool.QueryRow(ctx, `SELECT count(*) FROM tab_bills tb JOIN tabs t ON t.id=tb.tab_id JOIN bill_sessions b ON b.id=tb.bill_id WHERE t.owner_user_id IN ($1,$2) AND t.owner_user_id<>b.owner_user_id`, source, target).Scan(&bad); err != nil {
+				t.Fatal(err)
+			}
+			if bad != 0 {
+				t.Fatalf("merge stranded %d cross-owner memberships", bad)
+			}
+		})
 	}
 }
