@@ -50,7 +50,7 @@ func tabDecode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 func validTabString(s string, max int) bool {
-	return utf8.ValidString(s) && utf8.RuneCountInString(s) > 0 && utf8.RuneCountInString(s) <= max
+	return utf8.ValidString(s) && !strings.ContainsRune(s, '\x00') && utf8.RuneCountInString(s) > 0 && utf8.RuneCountInString(s) <= max
 }
 func tabIDs(ids []string, min int) bool {
 	if ids == nil || len(ids) < min || len(ids) > 50 {
@@ -92,7 +92,7 @@ func ownedBills(ctx context.Context, tx pgx.Tx, owner string, ids []string) erro
 		var x string
 		if err := tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`, id, owner).Scan(&x); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return errTabInvalid
+				return pgx.ErrNoRows
 			}
 			return err
 		}
@@ -279,7 +279,7 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 	if b.Notes != nil {
 		v := strings.TrimSpace(*b.Notes)
 		b.Notes = &v
-		if !utf8.ValidString(v) || utf8.RuneCountInString(v) > 500 {
+		if !utf8.ValidString(v) || strings.ContainsRune(v, '\x00') || utf8.RuneCountInString(v) > 500 {
 			tabError(w, errTabInvalid)
 			return
 		}

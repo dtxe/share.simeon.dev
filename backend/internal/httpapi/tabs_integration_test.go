@@ -20,6 +20,7 @@ import (
 	"share/backend/internal/config"
 	"share/backend/internal/db"
 	"share/backend/internal/ratelimit"
+	"share/backend/internal/store"
 )
 
 func TestTabsAPI(t *testing.T) {
@@ -41,7 +42,7 @@ func TestTabsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(&Server{Pool: pool, Cfg: cfg, Auth: manager})
+	router := NewRouter(&Server{Pool: pool, Cfg: cfg, Auth: manager, Store: store.New(pool)})
 	var owner, other string
 	for _, p := range []*string{&owner, &other} {
 		if err = pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id::text`).Scan(p); err != nil {
@@ -90,7 +91,8 @@ func TestTabsAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = pool.Exec(ctx, `UPDATE bill_sessions SET notes='private-source-note',view_token_hash=decode('abcd','hex'),share_token='bv_private_bill_token' WHERE id=$1`, bills[0]); err != nil {
+	billTokenHash := sha256.Sum256([]byte("bv_private_bill_token"))
+	if _, err = pool.Exec(ctx, `UPDATE bill_sessions SET notes='private-source-note',view_token_hash=$2,share_token='bv_private_bill_token' WHERE id=$1`, bills[0], billTokenHash[:]); err != nil {
 		t.Fatal(err)
 	}
 	var people [3]string
@@ -120,7 +122,8 @@ func TestTabsAPI(t *testing.T) {
 		}
 	}
 	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[0]}}, 400)
-	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[2]}}, 400)
+	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[2]}}, 404)
+	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "bad\x00title", "billIds": bills[:2]}, 400)
 	rec := call("POST", "/api/tabs", ownerToken, map[string]any{"title": " Dinner ", "billIds": bills[:2]}, 201)
 	var d tabDetail
 	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
@@ -133,6 +136,9 @@ func TestTabsAPI(t *testing.T) {
 		t.Fatalf("suggestions: %+v", d.Suggestions)
 	}
 	path := "/api/tabs/" + d.ID
+	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "notes": "bad\x00notes"}, 400)
+	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "title": "bad\x00title"}, 400)
+	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "bad\x00name", "personIds": people[:]}}}, 400)
 	call("GET", path, otherToken, nil, 404)
 	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "Alice", "personIds": []string{people[0]}}}}, 409)
 	rec = call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "Alice", "personIds": []string{people[0], people[2]}}, map[string]any{"name": "Bob", "personIds": []string{people[1]}}}}, 200)
@@ -255,9 +261,11 @@ func TestTabsAPI(t *testing.T) {
 	if len(items) != 1 || items[0].ID != d.ID || items[0].BillCount != 1 {
 		t.Fatalf("tab list: %s", list.Body.String())
 	}
-	if _, err = pool.Exec(ctx, `DELETE FROM bill_sessions WHERE id=$1`, bills[0]); err != nil {
-		t.Fatal(err)
-	}
+	call("GET", "/api/view/bv_private_bill_token", "", nil, 200)
+	call("DELETE", "/api/sessions/"+bills[0], otherToken, nil, 404)
+	call("DELETE", "/api/sessions/"+bills[0], ownerToken, nil, 204)
+	call("GET", "/api/view/bv_private_bill_token", "", nil, 404)
+	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{}}, 409)
 	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "title": "stale after bill deletion"}, 409)
 	rec = call("GET", path, ownerToken, nil, 200)
 	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {

@@ -76,7 +76,7 @@ func TestDeleteSessionHandlerIntegration(t *testing.T) {
 	}
 	request("invalid", ownerToken, http.StatusBadRequest)
 	request(bill, otherToken, http.StatusNotFound)
-	request(bill, ownerToken, http.StatusNoContent)
+	request("urn:uuid:"+bill, ownerToken, http.StatusNoContent)
 	request(bill, ownerToken, http.StatusNotFound)
 	var queued int
 	if err = pool.QueryRow(ctx, `SELECT count(*) FROM receipt_deletion_queue WHERE path=$1`, path).Scan(&queued); err != nil || queued != 1 {

@@ -13,11 +13,12 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid bill id")
 		return
 	}
-	if err := s.Store.DeleteSession(r.Context(), id, userID); err != nil {
+	if err := s.Store.DeleteSession(r.Context(), parsed.String(), userID); err != nil {
 		storeErrToStatus(w, err)
 		return
 	}
