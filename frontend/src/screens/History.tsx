@@ -5,6 +5,7 @@ import { Receipt } from 'lucide-react'
 import { AppHeader } from '../components/AppHeader'
 import { ProfileDrawer } from '../components/ProfileDrawer'
 import { Button } from '../components/ui/Button'
+import { useActiveOwner } from '../hooks/useActiveOwner'
 import { useMe } from '../auth/useMe'
 import { api, type SessionSummary } from '../lib/api'
 import { formatCents } from '../lib/split'
@@ -18,12 +19,13 @@ export default function HistoryScreen() {
   const bills = useQuery({ queryKey: ['myBills'], queryFn: api.getMyBills })
   const tabs = useQuery({ queryKey: ['tabs'], queryFn: api.getTabs })
   const qc = useQueryClient()
+  const active = useActiveOwner()
   const [selected, setSelected] = useState<string[]>([])
   const [title, setTitle] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
   const create = useMutation({
     mutationFn: () => api.createTab(title.trim(), selected),
-    onSuccess: tab => { void qc.invalidateQueries({ queryKey: ['tabs'] }); navigate(`/tab/${tab.id}/people`) },
+    onSuccess: tab => { if (!active()) return; void qc.invalidateQueries({ queryKey: ['tabs'] }); navigate(`/tab/${tab.id}/people`) },
   })
 
   return <div className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-10">
@@ -68,6 +70,6 @@ function BillRow({ bill, onOpen }: { bill: SessionSummary; onOpen: () => void })
       {bill.hasReceipt && <Receipt size={16} className="text-foreground-muted" />}
       <span><span className="block font-medium">{title}</span><span className="block text-xs text-foreground-muted">{new Date(bill.updatedAt).toLocaleDateString()}</span></span>
     </span>
-    <span className="font-receipt text-sm font-medium">{formatCents(bill.subtotalCents)}</span>
+    <span className="font-receipt text-sm font-medium">{bill.totalPaidCents === null ? 'No total paid' : `Paid ${formatCents(bill.totalPaidCents)}`}</span>
   </button>
 }

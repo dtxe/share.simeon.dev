@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Button } from '../../components/ui/Button'
 import { api, ApiError } from '../../lib/api'
 import { formatCents } from '../../lib/split'
-import { BillStatus, card, TabTotalsCard } from './TabCommon'
+import { BillStatus, TabTotalsCard } from './TabCommon'
+import { card } from './tabStyles'
 
 export function PublicTab({ token }: { token: string }) {
   const query = useQuery({ queryKey: ['publicTab', token], queryFn: () => api.getPublicTab(token), refetchInterval: 30000, refetchIntervalInBackground: false, refetchOnWindowFocus: true, retry: (count, error) => !(error instanceof ApiError && (error.status === 404 || error.status === 410)) && count < 1 })

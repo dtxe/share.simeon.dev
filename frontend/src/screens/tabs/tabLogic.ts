@@ -29,3 +29,8 @@ export function movePerson(groups: EditingGroup[], personId: string, name: strin
   else next[target].personIds.push(personId)
   return next
 }
+
+export function rosterDisposition(snapshotRevision: string, liveRevision: string, touched: boolean, saving: boolean): 'current' | 'refresh' | 'warn' {
+  if (snapshotRevision === liveRevision) return 'current'
+  return touched || saving ? 'warn' : 'refresh'
+}
