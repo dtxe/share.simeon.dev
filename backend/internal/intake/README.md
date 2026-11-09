@@ -76,8 +76,9 @@ Thirty-day digest/status tombstones remain for replay detection. Intake raw mode
 response bytes expire after seven days; spend/accounting rows remain. Existing
 bill cleanup owns preview deletion; intake reaps temporary anonymous users only
 when they have no bills, sessions, email or passkeys. User merge/deletion cannot
-cascade intake/outbox records. Retention requires `Run` to remain enabled/running;
-parent cleanup should be kept running when intake is disabled operationally.
+cascade intake/outbox records. The shared `Store.CleanupEmailIntakes` also runs
+from global hourly cleanup even when intake admission is disabled. It clamps
+still-unclaimed bills to seven days and prunes sign-in history after seven days.
 
 A processing checkpoint gets a 15-minute fenced lease, exceeding the complete
 six-minute prepare/extract context. Expired leases finish manual review without
@@ -104,6 +105,7 @@ require `INTAKE_TEST_DATABASE_URL` pointing to a disposable database named
 are applied through the actual embedded migration runner. Integration tests cover
 concurrent redelivery, quotas/storage caps, process recovery/fencing, atomic
 login/outbox rollback, SMTP retry/permanent/expiry behavior, source/telemetry TTL,
-preview persistence and merge-safe ownership. Full acceptance still needs the
-parent's integrated build plus hosted Forward Email, real SMTP and browser login
-confirmation tests; this package does not deploy or mutate provider settings.
+preview persistence and merge-safe ownership. Integrated build/browser verification
+is recorded in `docs/email-intake-runbook.md`; hosted Forward Email and real SMTP
+inbox delivery remain rollout gates. This package does not deploy or mutate
+provider settings.

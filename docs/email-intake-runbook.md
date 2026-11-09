@@ -137,6 +137,12 @@ Retention is automatic:
   accounting remains. Associated receipt images follow bill deletion through the
   existing durable receipt deletion queue.
 
+As with existing browser uploads, a process crash between writing a preview object
+and recording its DB path can leave an orphan object. The deletion outbox retries
+known-path cleanup but is not an atomic transaction with object storage. Review
+unreferenced storage during normal storage reconciliation; automatic bucket-wide
+orphan reconciliation is not added by this feature.
+
 For a failed delivery, inspect safe outbox state and relay logs without exporting
 tokens. Do not manually replay a paid extraction or send a stale link. Use normal
 replacement-link/account recovery when a recipient has a prior reply; otherwise
