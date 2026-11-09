@@ -21,7 +21,7 @@ func TestMergesPreserveTabsAndRevokeSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	manager := &Manager{pool: pool}
 	for _, kind := range []string{"email", "anonymous"} {
 		t.Run(kind, func(t *testing.T) {

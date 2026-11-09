@@ -1,0 +1,381 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"share/backend/internal/auth"
+	"share/backend/internal/config"
+	"share/backend/internal/db"
+)
+
+func TestTabsAPI(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("set TEST_DATABASE_URL to a disposable database")
+	}
+	if err := db.Migrate(url); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := db.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cfg := &config.Config{PublicBaseURL: "https://app.example", AnonIdentityTransport: "header", AnonSessionHeaderName: "X-Session", AnonSessionTTLDays: 30}
+	manager, err := auth.NewManager(pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := NewRouter(&Server{Pool: pool, Cfg: cfg, Auth: manager})
+	var owner, other string
+	for _, p := range []*string{&owner, &other} {
+		if err = pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id::text`).Scan(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM tabs WHERE owner_user_id IN ($1,$2)`, owner, other)
+		_, _ = pool.Exec(ctx, `DELETE FROM bill_sessions WHERE owner_user_id IN ($1,$2)`, owner, other)
+		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1,$2)`, owner, other)
+	})
+	ownerToken, otherToken := "owner-"+owner, "other-"+other
+	for _, entry := range []struct{ id, token string }{{owner, ownerToken}, {other, otherToken}} {
+		h := sha256.Sum256([]byte(entry.token))
+		if _, err = pool.Exec(ctx, `INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '1 day')`, entry.id, h[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(method, path, token string, body any, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			if err := json.NewEncoder(&buf).Encode(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		if token != "" {
+			req.Header.Set("X-Session", token)
+		}
+		req.Header.Set("X-Requested-With", "test")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d want %d: %s", method, path, rec.Code, want, rec.Body.String())
+		}
+		return rec
+	}
+	var bills [3]string
+	for i := range bills {
+		who := owner
+		if i == 2 {
+			who = other
+		}
+		if err = pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,title,total_paid_cents) VALUES($1,$2,$3) RETURNING id::text`, who, fmt.Sprintf("Bill %d", i), []any{int64(101), nil, int64(10)}[i]).Scan(&bills[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var people [3]string
+	for i := range people {
+		bill := bills[0]
+		name := " Alice "
+		order := i
+		if i == 2 {
+			bill = bills[1]
+			name = "alice"
+			order = 0
+		}
+		if i == 1 {
+			name = "Bob"
+		}
+		if err = pool.QueryRow(ctx, `INSERT INTO people(session_id,name,sort_order) VALUES($1,$2,$3) RETURNING id::text`, bill, name, order).Scan(&people[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dish string
+	if err = pool.QueryRow(ctx, `INSERT INTO dishes(session_id,name,unit_price_cents) VALUES($1,'Dinner',100) RETURNING id::text`, bills[0]).Scan(&dish); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err = pool.Exec(ctx, `INSERT INTO portions(dish_id,person_id,shares) VALUES($1,$2,1)`, dish, people[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[0]}}, 400)
+	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[2]}}, 400)
+	rec := call("POST", "/api/tabs", ownerToken, map[string]any{"title": " Dinner ", "billIds": bills[:2]}, 201)
+	var d tabDetail
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Title != "Dinner" || d.Totals.Subtotal != 100 || d.Totals.Known != 101 || d.Totals.Allocated != 101 || d.Totals.Pending != 101 || d.Totals.Missing != 1 || d.BillPeople[0].Owed != 51 || d.BillPeople[1].Owed != 50 {
+		t.Fatalf("unexpected initial detail: %+v / %+v", d.Totals, d.BillPeople)
+	}
+	if len(d.Suggestions) != 2 || len(d.Suggestions[0].PersonIDs) != 2 {
+		t.Fatalf("suggestions: %+v", d.Suggestions)
+	}
+	path := "/api/tabs/" + d.ID
+	call("GET", path, otherToken, nil, 404)
+	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "Alice", "personIds": []string{people[0]}}}}, 409)
+	rec = call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "Alice", "personIds": []string{people[0], people[2]}}, map[string]any{"name": "Bob", "personIds": []string{people[1]}}}}, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Totals.Mapped != 101 || d.Totals.Pending != 0 || d.People[0].Owed != 51 {
+		t.Fatalf("mapped: %+v", d)
+	}
+	// Renames preserve confirmed mappings; rejected replacements are atomic.
+	mappedID := d.People[0].ID
+	if _, err = pool.Exec(ctx, `UPDATE people SET name='Renamed' WHERE id=$1`, people[0]); err != nil {
+		t.Fatal(err)
+	}
+	rec = call("GET", path, ownerToken, nil, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.BillPeople[0].Name != "Renamed" || d.BillPeople[0].TabPersonID == nil || *d.BillPeople[0].TabPersonID != mappedID {
+		t.Fatal("rename lost mapping")
+	}
+	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"id": bills[2], "name": "foreign", "personIds": people[:]}}}, 409)
+	call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"name": "duplicate", "personIds": []string{people[0], people[0], people[1], people[2]}}}}, 409)
+	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "billIds": nil}, 400)
+	call("GET", "/api/tabs/not-a-uuid", ownerToken, nil, 400)
+	// Membership is not exclusive across Tabs.
+	second := call("POST", "/api/tabs", ownerToken, map[string]any{"title": "Second", "billIds": bills[:2]}, 201)
+	var secondTab tabDetail
+	if err = json.Unmarshal(second.Body.Bytes(), &secondTab); err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", "/api/tabs/"+secondTab.ID+"/people", ownerToken, map[string]any{"revision": secondTab.Revision, "people": []any{map[string]any{"id": mappedID, "name": "wrong tab", "personIds": people[:]}}}, 409)
+	call("DELETE", "/api/tabs/"+secondTab.ID, ownerToken, nil, 204)
+	oldRev := d.Revision
+	var added string
+	if err = pool.QueryRow(ctx, `INSERT INTO people(session_id,name,sort_order) VALUES($1,'New',3) RETURNING id::text`, bills[0]).Scan(&added); err != nil {
+		t.Fatal(err)
+	}
+	call("PATCH", path, ownerToken, map[string]any{"revision": oldRev, "title": "stale"}, 409)
+	rec = call("GET", path, ownerToken, nil, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Totals.PendingPeople != 1 {
+		t.Fatalf("pending: %+v", d.Totals)
+	}
+	share := call("POST", path+"/share", ownerToken, nil, 200)
+	var link struct {
+		Token string `json:"viewToken"`
+	}
+	if err = json.Unmarshal(share.Body.Bytes(), &link); err != nil {
+		t.Fatal(err)
+	}
+	same := call("POST", path+"/share", ownerToken, nil, 200)
+	if !strings.Contains(same.Body.String(), link.Token) {
+		t.Fatal("share not idempotent")
+	}
+	pub := call("GET", "/api/tab-view/"+link.Token, "", nil, 200)
+	if pub.Header().Get("Set-Cookie") != "" || pub.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("public identity/cache leak")
+	}
+	for _, secret := range append(append([]string{d.ID, link.Token}, bills[:]...), people[:]...) {
+		if strings.Contains(pub.Body.String(), secret) {
+			t.Fatalf("public leak %q: %s", secret, pub.Body.String())
+		}
+	}
+	if !strings.Contains(pub.Body.String(), `"pending":true`) {
+		t.Fatal("missing pending row")
+	}
+	rotated := call("POST", path+"/share/rotate", ownerToken, nil, 200)
+	var next struct {
+		Token string `json:"viewToken"`
+	}
+	_ = json.Unmarshal(rotated.Body.Bytes(), &next)
+	if next.Token == link.Token {
+		t.Fatal("token did not rotate")
+	}
+	call("GET", "/api/tab-view/"+link.Token, "", nil, 404)
+	call("DELETE", path+"/share", ownerToken, nil, 204)
+	call("GET", "/api/tab-view/"+next.Token, "", nil, 404)
+	// Deleting a source person cascades its mapping and invalidates the editor.
+	if _, err = pool.Exec(ctx, `DELETE FROM people WHERE id=$1`, people[1]); err != nil {
+		t.Fatal(err)
+	}
+	call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "title": "stale deletion"}, 409)
+	rec = call("GET", path, ownerToken, nil, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	rec = call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "billIds": []string{}}, 200)
+	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Bills) != 0 || len(d.BillPeople) != 0 {
+		t.Fatal("empty membership not saved")
+	}
+	call("DELETE", path, ownerToken, nil, 204)
+	var count int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM bill_sessions WHERE id=$1`, bills[0]).Scan(&count); err != nil || count != 1 {
+		t.Fatal("deleting tab deleted bill")
+	}
+}
+func TestTabNameKey(t *testing.T) {
+	if tabNameKey("  E\u0301  Li  ") != tabNameKey("é li") {
+		t.Fatal("normalization mismatch")
+	}
+	var n int64 = maxSafeCents
+	if safeAdd(&n, 1) == nil {
+		t.Fatal("unsafe sum accepted")
+	}
+}
+
+func TestTabSnapshotAccountingAndIsolation(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("set TEST_DATABASE_URL to a disposable database")
+	}
+	if err := db.Migrate(url); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, err := db.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var owner, foreign, tab, group string
+	for _, p := range []*string{&owner, &foreign} {
+		if err = pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id::text`).Scan(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM tabs WHERE owner_user_id=$1`, owner)
+		_, _ = pool.Exec(ctx, `DELETE FROM bill_sessions WHERE owner_user_id IN ($1,$2)`, owner, foreign)
+		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1,$2)`, owner, foreign)
+	})
+	if err = pool.QueryRow(ctx, `INSERT INTO tabs(owner_user_id,title) VALUES($1,'Accounting') RETURNING id::text`, owner).Scan(&tab); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, `INSERT INTO tab_people(tab_id,name,sort_order) VALUES($1,'Alex',0) RETURNING id::text`, tab).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	bills := make([]string, 4)
+	persons := make([]string, 4)
+	for i := range bills {
+		if err = pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,title,total_paid_cents) VALUES($1,'Bill',$2) RETURNING id::text`, owner, []any{int64(100), nil, int64(0), int64(30)}[i]).Scan(&bills[i]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, `INSERT INTO tab_bills(tab_id,bill_id,sort_order) VALUES($1,$2,$3)`, tab, bills[i], i); err != nil {
+			t.Fatal(err)
+		}
+		if err = pool.QueryRow(ctx, `INSERT INTO people(session_id,name,sort_order) VALUES($1,'Alex',0) RETURNING id::text`, bills[i]).Scan(&persons[i]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, `INSERT INTO tab_person_mappings(tab_id,bill_id,person_id,tab_person_id) VALUES($1,$2,$3,$4)`, tab, bills[i], persons[i], group); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, price := range []int64{100, 33, 40, 0} {
+		var dish string
+		if err = pool.QueryRow(ctx, `INSERT INTO dishes(session_id,name,unit_price_cents) VALUES($1,'item',$2) RETURNING id::text`, bills[i], price).Scan(&dish); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, `INSERT INTO portions(dish_id,person_id,shares) VALUES($1,$2,1)`, dish, persons[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO dishes(session_id,name,unit_price_cents) VALUES($1,'discount',-50)`, bills[0]); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	first, err := tabSnapshot(ctx, tx, tab, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Totals.Subtotal != 123 || first.Totals.Known != 130 || first.Totals.Allocated != 200 || first.Totals.Gap != -70 || first.Totals.Unassigned != 1 || first.Totals.Missing != 1 || first.Totals.Complete {
+		t.Fatalf("accounting = %+v", first.Totals)
+	}
+	if first.Bills[0].Gap != -100 || first.Bills[3].Gap != 30 || first.Bills[1].Allocated != 0 {
+		t.Fatalf("bill amounts: %+v", first.Bills)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE bill_sessions SET total_paid_cents=200 WHERE id=$1`, bills[0]); err != nil {
+		t.Fatal(err)
+	}
+	again, err := tabSnapshot(ctx, tx, tab, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Totals.Allocated != first.Totals.Allocated || again.Revision != first.Revision {
+		t.Fatal("snapshot changed within repeatable read")
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := tabSnapshot(ctx, tx, tab, owner, "")
+	_ = tx.Rollback(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Totals.Allocated != 400 || fresh.Revision != first.Revision {
+		t.Fatal("amount edits should refresh without revision conflict")
+	}
+	// Test containment independently of the mapping primary key.
+	if _, err = pool.Exec(ctx, `DELETE FROM tab_person_mappings WHERE tab_id=$1 AND person_id=$2`, tab, persons[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO tab_person_mappings(tab_id,bill_id,person_id,tab_person_id) VALUES($1,$2,$3,$4)`, tab, bills[1], persons[0], group); err == nil {
+		t.Fatal("cross-bill mapping accepted")
+	}
+	var otherTab, otherGroup string
+	if err = pool.QueryRow(ctx, `INSERT INTO tabs(owner_user_id,title) VALUES($1,'Other') RETURNING id::text`, owner).Scan(&otherTab); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, `INSERT INTO tab_people(tab_id,name,sort_order) VALUES($1,'Other',0) RETURNING id::text`, otherTab).Scan(&otherGroup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO tab_person_mappings(tab_id,bill_id,person_id,tab_person_id) VALUES($1,$2,$3,$4)`, tab, bills[0], persons[0], otherGroup); err == nil {
+		t.Fatal("cross-tab canonical person accepted")
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO tab_person_mappings(tab_id,bill_id,person_id,tab_person_id) VALUES($1,$2,$3,$4)`, tab, bills[0], persons[0], group); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO tabs(owner_user_id,title) VALUES(NULL,'invalid')`); err == nil {
+		t.Fatal("null owner accepted")
+	}
+	if _, err = pool.Exec(ctx, `DELETE FROM users WHERE id=$1`, owner); err == nil {
+		t.Fatal("owner deletion cascaded tabs")
+	}
+	if _, err = pool.Exec(ctx, `UPDATE bill_sessions SET owner_user_id=$2 WHERE id=$1`, bills[0], foreign); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := tabSnapshot(ctx, tx, tab, "", "")
+	_ = tx.Rollback(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Bills) != 3 || filtered.Totals.Allocated != 0 {
+		t.Fatal("foreign bill exposed in public snapshot")
+	}
+}
