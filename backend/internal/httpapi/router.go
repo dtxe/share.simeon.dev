@@ -72,6 +72,7 @@ func NewRouter(s *Server) http.Handler {
 		api.Get("/me/bills", s.handleListMyBills)
 		api.Get("/sessions/{id}", s.handleGetSession)
 		api.Patch("/sessions/{id}", s.handleUpdateSession)
+		api.Delete("/sessions/{id}", s.handleDeleteSession)
 		api.Get("/sessions/{id}/breakdown", s.handleBreakdown)
 		api.Post("/sessions/{id}/share", s.handleCreateShare)
 		api.Post("/sessions/{id}/share/rotate", s.handleRotateShare)
