@@ -13,3 +13,17 @@ test('email-link token is removed from URL once and retained across StrictMode r
   forgetEmailLinkToken()
   assert.equal(captureEmailLinkToken(location, history), '')
 })
+
+test('a replacement fragment supersedes a cached expired token and is stripped', () => {
+  forgetEmailLinkToken()
+  const location = { hash: '#token=expired-token', pathname: '/email-link', search: '' }
+  let replacements = 0
+  const history = { state: null, replaceState() { replacements++; location.hash = '' } }
+  assert.equal(captureEmailLinkToken(location, history), 'expired-token')
+  location.hash = '#token=replacement-token'
+  assert.equal(captureEmailLinkToken(location, history), 'replacement-token')
+  assert.equal(location.hash, '')
+  assert.equal(replacements, 2)
+  assert.equal(captureEmailLinkToken(location, history), 'replacement-token')
+  forgetEmailLinkToken()
+})

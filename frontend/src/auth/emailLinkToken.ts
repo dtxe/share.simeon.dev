@@ -3,11 +3,14 @@
 let captured: string | undefined
 
 export function captureEmailLinkToken(location: Pick<Location, 'hash' | 'pathname' | 'search'>, history: Pick<History, 'replaceState' | 'state'>): string {
-  if (captured !== undefined) return captured
-  const params = new URLSearchParams(location.hash.slice(1))
-  captured = params.get('token') ?? ''
-  if (location.hash) history.replaceState(history.state, '', location.pathname + location.search)
-  return captured
+  // A replacement link can arrive without reloading the document. Always
+  // consume a fresh fragment before using the StrictMode-safe cached secret.
+  if (location.hash) {
+    const params = new URLSearchParams(location.hash.slice(1))
+    captured = params.get('token') ?? ''
+    history.replaceState(history.state, '', location.pathname + location.search)
+  }
+  return captured ?? ''
 }
 
 export function forgetEmailLinkToken() {

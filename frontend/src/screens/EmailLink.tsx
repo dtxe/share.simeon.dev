@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation } from 'wouter'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../lib/api'
@@ -6,7 +6,7 @@ import { captureEmailLinkToken, forgetEmailLinkToken } from '../auth/emailLinkTo
 import { Button } from '../components/ui/Button'
 
 export default function EmailLink() {
-  const [token] = useState(() => captureEmailLinkToken(window.location, window.history))
+  const [token, setToken] = useState(() => captureEmailLinkToken(window.location, window.history))
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -15,6 +15,22 @@ export default function EmailLink() {
   const [sent, setSent] = useState(false)
   const qc = useQueryClient()
   const [, navigate] = useLocation()
+
+  useEffect(() => {
+    const capture = () => setToken(captureEmailLinkToken(window.location, window.history))
+    // Native fragment/back navigation and wouter's history events can replace
+    // an expired link while this screen stays mounted.
+    const events = ['hashchange', 'popstate', 'pushState', 'replaceState']
+    events.forEach((event) => window.addEventListener(event, capture))
+    return () => events.forEach((event) => window.removeEventListener(event, capture))
+  }, [])
+
+  useEffect(() => {
+    setError('')
+    setSwitchRequired(false)
+    setExpired(false)
+    setSent(false)
+  }, [token])
 
   async function signIn(confirmSwitch = false) {
     setBusy(true)
@@ -65,7 +81,7 @@ export default function EmailLink() {
         <div className="flex flex-col gap-3 rounded-md border border-border p-4">
           <p className="text-sm">You are signed into a different account. Switch to the account in this email? Your current account and its bills will stay separate.</p>
           <Button disabled={busy} onClick={() => void signIn(true)}>Switch account and sign in</Button>
-          <Button variant="secondary" disabled={busy} onClick={() => navigate('/history')}>Keep current account</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => { forgetEmailLinkToken(); navigate('/history') }}>Keep current account</Button>
         </div>
       )}
       {expired && (
