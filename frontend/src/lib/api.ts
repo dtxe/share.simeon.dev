@@ -1,3 +1,4 @@
+import { advanceIdentity, identityGeneration } from './identity.ts'
 import type {
   AuthenticationResponseJSON,
   PublicKeyCredentialCreationOptionsJSON,
@@ -112,12 +113,15 @@ function enc(segment: string): string {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
+  const generation = identityGeneration()
+  const identityRequest = path === '/auth/otp/verify' || path === '/auth/logout' || path.startsWith('/auth/passkey/login/verify')
   const csrfHeaders = method === 'GET' || method === 'HEAD' ? {} : CSRF_HEADERS
   const res = await fetch(`/api${path}`, {
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...csrfHeaders, ...init?.headers },
     ...init,
   })
+  if (!identityRequest && generation !== identityGeneration()) throw new Error('Identity changed')
   if (!res.ok) {
     let message = `request failed (${res.status})`
     try {
@@ -129,7 +133,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, message)
   }
   if (method !== 'GET' && method !== 'HEAD') {
-    if (path === '/auth/otp/verify' || path === '/auth/logout' || path.startsWith('/auth/passkey/login/verify')) {
+    if (identityRequest) {
+      advanceIdentity()
       window.dispatchEvent(new Event('share:identity-changed'))
     } else if (/^\/(sessions|people|dishes|portions)(\/|$)/.test(path)) {
       window.dispatchEvent(new Event('share:bill-changed'))
@@ -138,7 +143,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 204 || res.headers.get('content-length') === '0') {
     return undefined as T
   }
-  return res.json() as Promise<T>
+  const result = await res.json() as T
+  if (!identityRequest && generation !== identityGeneration()) throw new Error('Identity changed')
+  return result
 }
 
 export const api = {

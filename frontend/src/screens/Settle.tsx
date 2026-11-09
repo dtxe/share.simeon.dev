@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useParams, useLocation } from 'wouter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useActiveOwner } from '../hooks/useActiveOwner'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { PersonBreakdownCard } from '../components/PersonBreakdownCard'
@@ -18,6 +19,7 @@ export default function SettleScreen() {
   const { id } = useParams<{ id: string }>()
   const [, navigate] = useLocation()
   const qc = useQueryClient()
+  const active = useActiveOwner()
 
   const { data, error } = useQuery({ queryKey: ['session', id], queryFn: () => api.getSession(id!), enabled: !!id })
   const { data: breakdown } = useQuery({ queryKey: ['breakdown', id], queryFn: () => api.getBreakdown(id!), enabled: !!id })
@@ -51,7 +53,7 @@ export default function SettleScreen() {
 
   const deleteBill = useMutation({
     mutationFn: () => api.deleteSession(id!),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['myBills'] }); navigate('/history') },
+    onSuccess: () => { if (!active()) return; void qc.invalidateQueries({ queryKey: ['myBills'] }); navigate('/history') },
   })
 
   const updateTitle = useMutation({

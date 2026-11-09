@@ -1,15 +1,9 @@
 import { Link } from 'wouter'
 import { Button } from '../../components/ui/Button'
-import { ApiError, type TabBill, type TabTotals } from '../../lib/api'
+import type { TabBill, TabTotals } from '../../lib/api'
+import { card, errorText } from './tabStyles'
 import { formatCents } from '../../lib/split'
 
-export const card = 'rounded-xl border border-border bg-surface p-4'
-export const field = 'min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2'
-export function errorText(error: unknown) {
-  return error instanceof ApiError && error.status === 409
-    ? 'This Tab or its bill roster changed. Reload and review your edits before saving.'
-    : error instanceof Error ? error.message : 'Something went wrong.'
-}
 export function LoadingError({ error, retry }: { error: unknown; retry: () => void }) {
   return <main className="mx-auto max-w-md p-6">{error ? <><p role="alert">{errorText(error)}</p><Button variant="secondary" onClick={retry}>Try again</Button></> : <p>Loading Tab…</p>}</main>
 }

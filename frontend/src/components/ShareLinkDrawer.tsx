@@ -86,18 +86,17 @@ export function ShareLinkDrawer({
                   <RefreshCw size={13} /> Revoke and regenerate link
                 </button>
               )}
-              {onRevoke && (revokeConfirm ? <div className="mt-3 rounded-lg border border-warning p-3"><p>Revoke this link? All existing viewers will lose access.</p><div className="flex gap-2"><button className="min-h-11" onClick={() => setRevokeConfirm(false)}>Cancel</button><button className="min-h-11" disabled={rotating} onClick={() => { onRevoke(); setRevokeConfirm(false) }}>Confirm revoke</button></div></div> : <button className="min-h-11 text-sm text-warning" disabled={rotating} onClick={() => setRevokeConfirm(true)}>Revoke link</button>)}
             </>
           ) : shareLinkExists ? (
             <>
-              <p className="text-sm text-foreground-muted">A share link exists, but this older link cannot be displayed. Generate a new link to view it.</p>
-              <button type="button" className="mt-4 text-xs text-primary" disabled={rotating} onClick={onRotate}>
-                {rotating ? 'Generating link…' : 'Generate a new link'}
-              </button>
+              <p className="text-sm text-foreground-muted">{error ? 'Could not retrieve the existing link.' : rotating ? 'Retrieving link…' : 'A share link exists, but it cannot be displayed.'}</p>
+              {error && onCreate && <button type="button" className="min-h-11 text-primary" disabled={rotating} onClick={onCreate}>Retry retrieval</button>}
+              {confirmation || <button type="button" className="min-h-11 text-primary" disabled={rotating} onClick={() => onRotateConfirmChange(true)}>Generate a new link</button>}
             </>
           ) : (
             <div><p className="text-sm text-foreground-muted">{rotating ? 'Generating link…' : 'No active link.'}</p>{onCreate && !rotating && <button className="min-h-11 text-primary" onClick={onCreate}>Try creating a link</button>}</div>
           )}
+          {shareLinkExists && onRevoke && (revokeConfirm ? <div className="mt-3 rounded-lg border border-warning p-3"><p>Revoke this link? All existing viewers will lose access.</p><div className="flex gap-2"><button type="button" className="min-h-11" onClick={() => setRevokeConfirm(false)}>Cancel</button><button type="button" className="min-h-11" disabled={rotating} onClick={() => { onRevoke(); setRevokeConfirm(false) }}>Confirm revoke</button></div></div> : <button type="button" className="min-h-11 text-sm text-warning" disabled={rotating} onClick={() => setRevokeConfirm(true)}>Revoke link</button>)}
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

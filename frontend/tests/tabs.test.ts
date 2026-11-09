@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initialGroups, movePerson } from '../src/screens/tabs/tabLogic.ts'
+import { initialGroups, movePerson, rosterDisposition } from '../src/screens/tabs/tabLogic.ts'
 import { guardUnsavedHistory } from '../src/hooks/unsavedHistory.ts'
 import type { TabDetail } from '../src/lib/api.ts'
 
@@ -27,45 +27,67 @@ test('suggestions stay separate from confirmed mappings and fallback pending peo
   assert.equal(movePerson(merged, 'b', 'Sam', 'separate').at(-1)?.origin, 'separate')
 })
 
-test('dirty history prompts on back, restores guard on cancel, and continues on confirmation', () => {
+
+
+test('indexed history preserves forward entries and restores multi-step traversals', () => {
+  type Entry = { url: string; state: unknown }
+  const entries: Entry[] = [{ url: '/home', state: null }]
+  let position = 0
   let listener: ((event: PopStateEvent) => void) | undefined
-  let pushes = 0
-  let backs = 0
-  let allowed = false
-  const win = {
-    location: { href: 'https://example.test/tab/1/people' },
-    history: { state: null, pushState: () => { pushes++ }, back: () => { backs++ } },
-    addEventListener: (_: string, fn: typeof listener) => { listener = fn },
-    removeEventListener: () => { listener = undefined },
-  } as unknown as Window
-  const dispose = guardUnsavedHistory(win, () => allowed)
-  let stopped = 0
-  const event = { stopImmediatePropagation: () => { stopped++ } } as PopStateEvent
-  listener!(event)
-  assert.equal(stopped, 1)
-  assert.equal(pushes, 2)
-  assert.equal(backs, 0)
-  allowed = true
-  listener!(event)
-  assert.equal(backs, 1)
-  assert.equal(stopped, 2)
-  listener!(event)
-  assert.equal(stopped, 2)
+  const notices: string[] = []
+  const history = {
+    get state() { return entries[position].state },
+    pushState(state: unknown, _unused: string, url?: string | URL | null) {
+      entries.splice(position + 1)
+      entries.push({ state, url: String(url ?? entries[position].url) })
+      position++
+    },
+    replaceState(state: unknown, _unused: string, url?: string | URL | null) {
+      entries[position] = { state, url: String(url ?? entries[position].url) }
+    },
+    go(delta: number) {
+      position += delta
+      let stopped = false
+      listener?.({ state: entries[position].state, stopImmediatePropagation: () => { stopped = true } } as PopStateEvent)
+      if (!stopped) notices.push(entries[position].url)
+    },
+  }
+  const win = { history, addEventListener: (_: string, fn: typeof listener) => { listener = fn } } as unknown as Window
+  const disposeFirst = guardUnsavedHistory(win, () => true)
+  disposeFirst() // StrictMode cleanup
+  history.pushState(null, '', '/history')
+  history.pushState(null, '', '/tab/A')
+  history.pushState(null, '', '/tab/B')
+  history.go(-1)
+  assert.equal(entries[position].url, '/tab/A')
+  let confirm = false
+  const dispose = guardUnsavedHistory(win, () => confirm)
+  assert.equal(entries.length, 4) // editing does not destroy /tab/B
+  history.go(1)
+  assert.equal(entries[position].url, '/tab/A')
+  assert.deepEqual(notices, ['/tab/A'])
+  history.go(-2)
+  assert.equal(entries[position].url, '/tab/A')
+  assert.deepEqual(notices, ['/tab/A'])
+  confirm = true
+  history.go(-2)
+  assert.equal(entries[position].url, '/home')
+  assert.equal(notices.at(-1), '/home')
   dispose()
-  assert.equal(listener, undefined)
+  history.go(2)
+  assert.equal(entries[position].url, '/tab/A')
+  history.replaceState({ foo: 1 }, '', '/tab/A?edit=1')
+  const clean = guardUnsavedHistory(win, () => false)
+  clean() // clean save or cancel does not add an entry
+  history.go(-1)
+  assert.equal(entries[position].url, '/history')
+  assert.equal(entries.length, 4)
 })
 
 
-test('effect replay reuses an existing guard instead of stacking history entries', () => {
-  let state: Record<string, string> | null = null
-  let pushes = 0
-  const history = {
-    get state() { return state },
-    pushState: (next: Record<string, string>) => { state = next; pushes++ },
-    back: () => {},
-  }
-  const win = { location: { href: 'https://example.test/' }, history, addEventListener: () => {}, removeEventListener: () => {} } as unknown as Window
-  guardUnsavedHistory(win, () => false)()
-  guardUnsavedHistory(win, () => false)()
-  assert.equal(pushes, 1)
+test('refetched roster refreshes only untouched editors, never dirty or saving drafts', () => {
+  assert.equal(rosterDisposition('1', '1', true, false), 'current')
+  assert.equal(rosterDisposition('1', '2', false, false), 'refresh')
+  assert.equal(rosterDisposition('1', '2', true, false), 'warn')
+  assert.equal(rosterDisposition('1', '2', false, true), 'warn')
 })
