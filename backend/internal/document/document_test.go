@@ -221,3 +221,44 @@ func TestClientRejectsInvalidResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestJPEGAndCapturedOutputBounds(t *testing.T) {
+	oversized := image.NewRGBA(image.Rect(0, 0, MaxPageSide+1, 1))
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, oversized, nil); err != nil {
+		t.Fatal(err)
+	}
+	if validPage(encoded.Bytes()) {
+		t.Fatal("oversized page accepted")
+	}
+	page := testJPEG(t, color.White)
+	if validPage(page[:len(page)/2]) {
+		t.Fatal("truncated JPEG accepted")
+	}
+	if validPage(make([]byte, MaxPageBytes+1)) {
+		t.Fatal("overlarge JPEG accepted")
+	}
+	bounded := boundedBuffer{limit: 3}
+	if _, err := bounded.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bounded.Write([]byte("d")); err == nil || bounded.Len() != 3 {
+		t.Fatal("captured output exceeded limit")
+	}
+}
+
+func TestClientResponseByteLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		chunk := make([]byte, 1<<20)
+		for written := 0; written <= MaxResponseBytes; written += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	if _, err := NewClient(server.URL, 5*time.Second).Render(context.Background(), []byte("%PDF-1.7")); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("oversized response: %v", err)
+	}
+}
