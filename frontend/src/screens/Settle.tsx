@@ -49,6 +49,11 @@ export default function SettleScreen() {
     },
   })
 
+  const deleteBill = useMutation({
+    mutationFn: () => api.deleteSession(id!),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['myBills'] }); navigate('/history') },
+  })
+
   const updateTitle = useMutation({
     mutationFn: (title: string) => api.updateSession(id!, { title }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['session', id] }),
@@ -145,6 +150,9 @@ export default function SettleScreen() {
           <ReceiptImage src={api.receiptUrl(id)} size={128} />
         </div>
       )}
+
+      <button type="button" className="self-start text-sm text-warning" onClick={() => { if (window.confirm('Delete this bill and its receipt? This removes the bill from all Tabs.')) deleteBill.mutate() }}>Delete bill</button>
+      {deleteBill.isError && <p role="alert">Could not delete this bill: {deleteBill.error.message}</p>}
 
       <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between gap-2 border-t border-border bg-background p-4">
         <Button variant="secondary" onClick={() => navigate(`/bill/${id}`)}>

@@ -56,6 +56,31 @@ export interface SessionDetail {
   portions: Portion[]
 }
 
+export interface TabTotals {
+  subtotalCents: number; knownTotalPaidCents: number; allocatedCents: number; mappedCents: number
+  pendingCents: number; allocationGapCents: number; missingTotalCount: number
+  unassignedDishCount: number; pendingPeopleCount: number; complete: boolean
+}
+export interface TabBill {
+  id: string; title: string; billDate: string | null; subtotalCents: number; totalPaidCents: number | null
+  allocatedCents: number; allocationGapCents: number; unassignedDishCount: number; missingTotal: boolean
+}
+export interface TabListItem { id: string; title: string; billCount: number; createdAt: string; updatedAt: string }
+export interface TabDetail {
+  id: string; title: string; notes: string | null; revision: string; createdAt: string; updatedAt: string
+  shareLinkExists: boolean; shareUrl: string | null; bills: TabBill[]
+  people: { id: string; name: string; owedCents: number; contributions: { billId: string; owedCents: number }[] }[]
+  billPeople: { id: string; billId: string; name: string; tabPersonId: string | null; owedCents: number }[]
+  suggestedPeople: { name: string; personIds: string[] }[]; totals: TabTotals
+}
+export interface PublicTabView {
+  title: string; notes: string | null; totals: TabTotals
+  bills: (Omit<TabBill, 'id'> & { key: string })[]
+  people: { key: string; name: string; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
+}
+export type TabGroup = { id?: string; name: string; personIds: string[] }
+type ShareResponse = { viewToken: string | null; shareUrl: string | null; shareLinkExists: boolean; shareLinkAvailable: boolean }
+
 class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -103,6 +128,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, message)
   }
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (path === '/auth/otp/verify' || path === '/auth/logout' || path.startsWith('/auth/passkey/login/verify')) {
+      window.dispatchEvent(new Event('share:identity-changed'))
+    } else if (/^\/(sessions|people|dishes|portions)(\/|$)/.test(path)) {
+      window.dispatchEvent(new Event('share:bill-changed'))
+    }
+  }
   if (res.status === 204 || res.headers.get('content-length') === '0') {
     return undefined as T
   }
@@ -110,6 +142,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getTabs: () => request<TabListItem[]>('/me/tabs'),
+  getTab: (id: string) => request<TabDetail>(`/tabs/${enc(id)}`),
+  createTab: (title: string, billIds: string[]) => request<TabDetail>('/tabs', { method: 'POST', body: JSON.stringify({ title, billIds }) }),
+  updateTab: (id: string, patch: { revision: string; title?: string; notes?: string; billIds?: string[] }) => request<TabDetail>(`/tabs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  saveTabPeople: (id: string, revision: string, people: TabGroup[]) => request<TabDetail>(`/tabs/${enc(id)}/people`, { method: 'PUT', body: JSON.stringify({ revision, people }) }),
+  deleteTab: (id: string) => request<void>(`/tabs/${enc(id)}`, { method: 'DELETE' }),
+  shareTab: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share`, { method: 'POST' }),
+  rotateTabShare: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share/rotate`, { method: 'POST' }),
+  revokeTabShare: (id: string) => request<void>(`/tabs/${enc(id)}/share`, { method: 'DELETE' }),
+  getPublicTab: (token: string) => request<PublicTabView>(`/tab-view/${enc(token)}`, { credentials: 'omit' }),
+  deleteSession: (id: string) => request<void>(`/sessions/${enc(id)}`, { method: 'DELETE' }),
   getMe: () => request<{ email: string | null; hasEmail: boolean; hasPasskey: boolean; passkeysEnabled: boolean }>('/me'),
   getMyBills: () => request<SessionSummary[]>('/me/bills'),
 
