@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 import { Link } from 'wouter'
-import { AlertCircle, ArrowRight, CheckCircle2, ChevronDown } from 'lucide-react'
+import { ArrowRight, CheckCircle2, ChevronDown, ListChecks } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import type { TabTotals } from '../../lib/api'
 import { card, errorText } from './tabStyles'
 import { formatCents } from '../../lib/split'
-import { billFixHref, billIssues, plural, totalExclusionCopy, type DisplayBill } from './tabPresentation'
+import { billFixHref, billIssues, knownPersonAmount, plural, totalExclusionCopy, type DisplayBill } from './tabPresentation'
 
 export function LoadingError({ error, retry }: { error: unknown; retry: () => void }) {
   return <main className="mx-auto max-w-md p-6">{error ? <><p role="alert">{errorText(error)}</p><Button variant="secondary" onClick={retry}>Try again</Button></> : <p>Loading Tab…</p>}</main>
@@ -24,6 +24,7 @@ export function PersonMoney({ amount, provisional = false }: { amount: number | 
 export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: DisplayBill[] }) {
   if (!bills.length) return null
   const exclusions = totalExclusionCopy(bills)
+  const amount = knownPersonAmount(totals.allocatedCents, bills)
   return <section className={`${card} space-y-3`} aria-label="Tab total">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-sm text-foreground-muted">People’s total</span>
@@ -32,7 +33,7 @@ export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: Dis
         {totals.complete ? 'All bills included' : 'So far'}
       </Badge>
     </div>
-    <p className="font-receipt text-2xl font-semibold tabular-nums">{formatCents(totals.allocatedCents)}</p>
+    <p className="font-receipt text-2xl font-semibold tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</p>
     {exclusions && <p className="text-sm text-foreground-muted">{exclusions}</p>}
   </section>
 }
@@ -58,23 +59,20 @@ export function TabIssues({ totals, bills, tabId, onReviewPeople }: {
   onReviewPeople?: () => void
 }) {
   const issues = bills.flatMap(bill => billIssues(bill).map(issue => ({ bill, issue })))
-  if (!issues.length && !totals.pendingPeopleCount) return null
-  const owner = !!tabId
-  return <section className="space-y-3 rounded-xl border border-warning/30 bg-warning-soft p-4" aria-label="Details to finish">
-    <h2 className="flex items-center gap-2 font-semibold"><AlertCircle size={17} aria-hidden="true" />{owner ? 'Before using these amounts' : 'These amounts may change'}</h2>
-    {issues.map(({ bill, issue }) => <div key={`${bill.id ?? bill.key}-${issue.kind}`} className="space-y-1 border-t border-warning/20 pt-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2"><strong>{bill.title}</strong><Badge tone="attention">{issue.badge}</Badge></div>
-      <p>{owner ? issue.explanation : issue.publicExplanation}</p>
-      {owner && bill.id && <Link href={billFixHref(bill.id, tabId!, issue.section)} className="inline-flex min-h-11 items-center gap-2 font-medium text-primary underline">
-        {issue.action}<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> for {bill.title}</span>
-      </Link>}
+  if (!tabId || (!issues.length && !totals.pendingPeopleCount)) return null
+  return <section className={`${card} space-y-3`} aria-label="Details to finish">
+    <h2 className="flex items-center gap-2 font-semibold"><ListChecks size={17} aria-hidden="true" />To finish</h2>
+    {issues.map(({ bill, issue }) => <div key={`${bill.id ?? bill.key}-${issue.kind}`} className="border-t border-border pt-3 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0"><strong className="block">{bill.title}</strong><Badge tone="attention" className="mt-1">{issue.badge}</Badge></div>
+        {bill.id && <Link href={billFixHref(bill.id, tabId, issue.section)} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-primary underline">{issue.action}<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> for {bill.title}</span></Link>}
+      </div>
+      <details className="mt-1 text-xs text-foreground-muted"><summary className="flex min-h-9 cursor-pointer items-center">Why this matters</summary><p className="pb-2">{issue.explanation}</p></details>
     </div>)}
-    {totals.pendingPeopleCount > 0 && <div className="space-y-1 border-t border-warning/20 pt-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2"><strong>People</strong><Badge tone="attention">{plural(totals.pendingPeopleCount, 'person', 'people')} to confirm</Badge></div>
-      <p>{owner ? 'New bill entries are shown separately until you confirm who they belong to.' : 'Some bill entries are shown separately while the person who shared this Tab confirms who they belong to.'}</p>
-      {owner && onReviewPeople && <Button variant="ghost" className="-ml-3 px-3 underline" onClick={onReviewPeople}>{totals.pendingPeopleCount === 1 ? 'Confirm person' : 'Review people'}<ArrowRight size={14} aria-hidden="true" /></Button>}
+    {totals.pendingPeopleCount > 0 && <div className="flex items-center justify-between gap-3 border-t border-border pt-3 text-sm">
+      <div className="min-w-0"><strong className="block">People</strong><Badge tone="attention" className="mt-1">{plural(totals.pendingPeopleCount, 'person', 'people')} to confirm</Badge></div>
+      {onReviewPeople && <Button variant="ghost" className="shrink-0 px-2 underline" onClick={onReviewPeople}>{totals.pendingPeopleCount === 1 ? 'Confirm person' : 'Review people'}</Button>}
     </div>}
-    {!owner && <p className="border-t border-warning/20 pt-3 text-sm font-medium">Check with the person who shared this Tab before paying.</p>}
   </section>
 }
 

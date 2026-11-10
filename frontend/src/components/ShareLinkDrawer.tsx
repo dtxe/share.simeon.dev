@@ -1,13 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { Drawer } from 'vaul'
 import { Check, ChevronDown, Copy, Link2, Link2Off, Share2, X } from 'lucide-react'
-import { Badge } from './ui/Badge'
 import { Button } from './ui/Button'
 
 export function ShareLinkDrawer({
   open, onOpenChange, shareUrl, shareLinkExists, shareLinkAvailable,
   rotateConfirm, onRotateConfirmChange, onRotate, rotating,
-  title = 'Share this split', disclosure, warning, onRevoke, onCreate, onReview, error,
+  title = 'Share this split', disclosure, onRevoke, onCreate, error,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -20,10 +19,8 @@ export function ShareLinkDrawer({
   rotating: boolean
   title?: string
   disclosure?: string
-  warning?: ReactNode
   onRevoke?: () => void
   onCreate?: () => void
-  onReview?: () => void
   error?: string
 }) {
   const [copied, setCopied] = useState(false)
@@ -64,7 +61,6 @@ export function ShareLinkDrawer({
           <Button variant="ghost" aria-label="Close sharing" onClick={() => onOpenChange(false)}><X size={18} aria-hidden="true" /></Button>
         </div>
         <Drawer.Description className="mb-4 text-sm text-foreground-muted">{disclosure ?? 'Anyone with this link can view the split. Editing access stays private.'}</Drawer.Description>
-        {warning && <div className="mb-4 space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm"><Badge tone="attention">Check before sharing</Badge>{warning}{onReview && <Button variant="secondary" onClick={onReview}>Review Tab first</Button>}</div>}
         {error && <p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
         {feedback && <p role="status" className="mb-3 text-sm">{feedback}</p>}
         {shareUrl && shareLinkAvailable ? <div className="space-y-3">
