@@ -308,9 +308,20 @@ export default function BillWorkspace() {
   if (isAuthError(error)) return <NotAuthorized />
 
   const assignedCount = dishes.length - unassigned.length
+  const saving = writeCount > 0 || pendingPortions > 0 || isFetching
+  const reviewHint = receiptBusy ? 'Wait for the receipt scan to finish.'
+    : receiptHasDraft ? 'Add or discard the pending item before review.'
+    : totalHasDraft ? 'Save or discard the edited total before review.'
+    : saving ? 'Saving changes and updating amounts…'
+    : dishes.length === 0 && people.length === 0 ? 'Add an item and people to review.'
+    : dishes.length === 0 ? 'Add an item to review.'
+    : people.length === 0 ? 'Add people to review.'
+    : unassigned.length > 0 ? 'Assign every item before sharing.'
+    : session?.totalPaidCents == null ? 'Enter the total paid before sharing.'
+    : 'Ready to review your split.'
 
   return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
+    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-40">
       <AppHeader />
 
       <div>
@@ -403,17 +414,16 @@ export default function BillWorkspace() {
       </Section>
 
       </fieldset>
-      <p className="text-xs text-foreground-muted">
-        {receiptHasDraft ? 'Add the pending item before reviewing.' : dishes.length === 0 || people.length === 0 ? 'Add items and people to review your split.' : unassigned.length > 0 ? 'You can preview an incomplete split, but must assign every item before sharing.' : session?.totalPaidCents == null ? 'Enter the total paid before sharing.' : 'Ready to review your split.'}
-      </p>
-
-      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between border-t border-border bg-background p-4">
-        <span className="font-receipt text-sm text-foreground-muted">
-          {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
-        </span>
-        <Button disabled={receiptBusy || receiptHasDraft || totalHasDraft || writeCount > 0 || pendingPortions > 0 || isFetching || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
-          {unassigned.length > 0 && dishes.length > 0 ? 'Preview incomplete split →' : 'Review split →'}
-        </Button>
+      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
+        <p id="review-prerequisite" role="status" className="text-xs text-foreground-muted">{reviewHint}</p>
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0 font-receipt text-xs text-foreground-muted">
+            {dishes.length > 0 ? `${assignedCount}/${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
+          </span>
+          <Button aria-describedby="review-prerequisite" disabled={receiptBusy || receiptHasDraft || totalHasDraft || saving || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+            {unassigned.length > 0 && dishes.length > 0 && people.length > 0 ? 'Preview incomplete' : 'Review split'}
+          </Button>
+        </div>
       </div>
     </div>
   )

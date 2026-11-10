@@ -159,8 +159,6 @@ export default function SettleScreen() {
 
       {session && <NotesField ref={notesField} notes={session.notes} onSave={(notes) => updateNotes.mutateAsync(notes)} />}
 
-      {!readiness.canShare && <Button variant="secondary" onClick={() => navigate(`/bill/${id}`)}>Finish editing</Button>}
-
       <div className="flex flex-col gap-2">
         {people.map((p, i) => {
           const owed = result?.people.find((r) => r.personId === p.id)?.owedCents ?? 0
@@ -175,16 +173,18 @@ export default function SettleScreen() {
       )}
 
       {shareLinkExists && !readiness.canShare && <Button variant="destructive" disabled={revokeShare.isPending} onClick={confirmRevoke}>Revoke existing share link</Button>}
-      {shareError && <p role="alert" className="text-sm text-danger">{shareError}</p>}
       <p className="text-xs text-foreground-muted">{calculating ? 'Updating amounts…' : !readiness.canShare ? 'Sharing is unavailable until this split is complete.' : 'Anyone with a share link can view names, amounts, item details, notes and any receipt photo.'}</p>
 
-      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between gap-2 border-t border-border bg-background p-4">
+      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
+        {shareError && <p role="alert" className="text-sm text-danger">{shareError}</p>}
+        <div className="flex items-center justify-between gap-2">
         <Button variant="secondary" onClick={() => navigate(`/bill/${id}`)}>
           Edit split
         </Button>
         <Button disabled={creatingShareLink || calculating || !readiness.canShare} onClick={() => void createShareLink()}>
           {creatingShareLink ? 'Preparing share link…' : shareLinkExists ? 'Share link' : 'Create share link'}
         </Button>
+        </div>
       </div>
 
       <ShareLinkDrawer open={shareOpen} onOpenChange={(open) => {

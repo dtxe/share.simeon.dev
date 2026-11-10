@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button'
 import { useMe } from '../auth/useMe'
 import { api, type SessionSummary } from '../lib/api'
 import { formatCents } from '../lib/split'
+import { formatDate } from '../lib/date'
 
 export default function HistoryScreen() {
   const [, navigate] = useLocation()
@@ -65,7 +66,7 @@ function BillRow({ bill, onOpen }: { bill: SessionSummary; onOpen: () => void })
           {bill.hasReceipt && <Receipt size={16} className="text-foreground-muted" />}
           <span>
             <span className="block font-medium">{title}</span>
-            <span className="block text-xs text-foreground-muted">{new Date(bill.updatedAt).toLocaleDateString()}</span>
+            <span className="block text-xs text-foreground-muted">{bill.billDate ? formatDate(bill.billDate, true) : `Updated ${formatDate(bill.updatedAt)}`}</span>
           </span>
         </span>
         <span className="shrink-0 text-right">
