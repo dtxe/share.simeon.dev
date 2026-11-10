@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useLocation, useSearch } from 'wouter'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { Section } from '../components/ui/Section'
@@ -52,6 +52,7 @@ export default function BillWorkspace() {
   const { id: routeId } = useParams<{ id?: string }>()
   const [, navigate] = useLocation()
   const qc = useQueryClient()
+  const pendingWrites = useIsMutating()
   const context = readTabContext(useSearch())
   const { data: contextTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !!context.tabId && !!routeId })
   const returnTab = contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null
@@ -282,7 +283,7 @@ export default function BillWorkspace() {
 
   const assignedCount = dishes.length - unassigned.length
   const sourceBill = returnTab?.bills.find(bill => bill.id === routeId)
-  const returnedIssueResolved = !!sourceBill && complete.receipt && complete.people && complete.total && complete.assign && sourceBill.allocationGapCents === 0
+  const returnedIssueResolved = pendingWrites === 0 && !!sourceBill && complete.receipt && complete.people && complete.total && complete.assign && sourceBill.allocationGapCents === 0
 
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
@@ -291,7 +292,7 @@ export default function BillWorkspace() {
       {returnTab && <section className="space-y-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
         <div className="flex flex-wrap items-center gap-2"><span>Fixing for</span><strong>{returnTab.title}</strong>{returnedIssueResolved && <Badge tone="positive">Bill ready</Badge>}</div>
         <p>{returnedIssueResolved ? 'This bill’s shares are ready. Return to see the updated Tab.' : context.focus === 'total' ? 'Enter the bill’s full total so its shares can be included in the Tab.' : 'Finish this bill’s details, then return to the Tab to see the updated shares.'}</p>
-        <Link href={`/tab/${returnTab.id}`} className="inline-flex min-h-11 items-center text-primary underline">Back to Tab</Link>
+        <Link href={`/tab/${returnTab.id}`} aria-disabled={pendingWrites > 0} onClick={event => { if (pendingWrites > 0) event.preventDefault() }} className="inline-flex min-h-11 items-center text-primary underline">{pendingWrites > 0 ? 'Saving changes…' : 'Back to Tab'}</Link>
       </section>}
       <h1 className="text-base font-semibold">{session?.title ?? session?.restaurantName ?? 'The bill'}</h1>
 
@@ -300,7 +301,7 @@ export default function BillWorkspace() {
         open={open.receipt}
         onToggle={() => toggleSection('receipt')}
         complete={complete.receipt}
-        summary={dishes.length > 0 ? `${dishes.length} items, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
+        summary={dishes.length > 0 ? `${dishes.length} ${dishes.length === 1 ? 'item' : 'items'}, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
       >
         <ReceiptSection
           hasReceipt={session?.hasReceipt ?? false}
@@ -324,7 +325,7 @@ export default function BillWorkspace() {
         open={open.people}
         onToggle={() => toggleSection('people')}
         complete={complete.people}
-        summary={people.length > 0 ? `${people.length} people` : undefined}
+        summary={people.length > 0 ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
       >
         <PeopleSection people={people} portions={portions} onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
       </Section>
@@ -389,7 +390,7 @@ export default function BillWorkspace() {
         <span className="font-receipt text-sm text-foreground-muted">
           {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
         </span>
-        {returnTab ? <Button variant={returnedIssueResolved ? 'primary' : 'secondary'} onClick={() => navigate(`/tab/${returnTab.id}`)}>Back to Tab</Button> : <Button disabled={dishes.length === 0 || people.length === 0} onClick={goToSettle}>Settle up →</Button>}
+        {returnTab ? <Button variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={pendingWrites > 0} onClick={() => navigate(`/tab/${returnTab.id}`)}>{pendingWrites > 0 ? 'Saving changes…' : 'Back to Tab'}</Button> : <Button disabled={dishes.length === 0 || people.length === 0 || pendingWrites > 0} onClick={goToSettle}>{pendingWrites > 0 ? 'Saving changes…' : 'Settle up →'}</Button>}
       </div>
     </div>
   )
