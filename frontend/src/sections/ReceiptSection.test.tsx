@@ -42,7 +42,7 @@ describe('explicit manual entry', () => {
     const { user, onAddDish } = setup(vi.fn().mockRejectedValue(new Error('Offline — try again.')))
     await fill(user)
     await user.click(screen.getByRole('button', { name: 'Add item' }))
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Offline — try again.')
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Could not add item. Check your connection and try again.')
     expect((screen.getByLabelText('Item name') as HTMLInputElement).value).toBe('Dumplings')
     expect((screen.getByLabelText('Price ($)') as HTMLInputElement).value).toBe('6.00')
     expect(onAddDish).toHaveBeenCalledTimes(1)

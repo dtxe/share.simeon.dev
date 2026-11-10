@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Trash2, Upload } from 'lucide-react'
-import { type Dish } from '../lib/api'
+import { ApiError, type Dish } from '../lib/api'
 import { formatCents } from '../lib/split'
 import { parseMoney } from '../lib/money'
 import { Button } from '../components/ui/Button'
@@ -269,7 +269,7 @@ function AddDishRow({ onAdd, onDraftChange }: {
       setPriceDollars('')
       nameRef.current?.focus()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add item. Try again.')
+      setError(err instanceof ApiError ? err.message : 'Could not add item. Check your connection and try again.')
     } finally {
       submittingRef.current = false
       setSubmitting(false)
