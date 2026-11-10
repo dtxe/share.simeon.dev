@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Route, Router, Switch } from 'wouter'
 import userEvent from '@testing-library/user-event'
@@ -23,6 +23,7 @@ function mount(data: SessionDetail) {
   const { hook } = memoryLocation({ path: '/bill/test' })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><Router hook={hook}><Route path="/bill/:id"><BillWorkspace /></Route></Router></QueryClientProvider>)
+  return client
 }
 
 function mountNew() {
@@ -103,4 +104,24 @@ it('requires adding or explicitly discarding a draft before scanning', async () 
   await user.click(screen.getByRole('button', { name: 'Discard pending item' }))
   expect((screen.getByRole('button', { name: 'Scan receipt — photo or upload' }) as HTMLButtonElement).disabled).toBe(false)
   expect(upload).not.toHaveBeenCalled()
+})
+
+it('waits for total saves and invalidates cached server breakdowns before review', async () => {
+  let finish!: () => void
+  const update = vi.spyOn(api, 'updateSession').mockReturnValue(new Promise<void>((resolve) => { finish = resolve }))
+  const client = mount(detail)
+  client.setQueryData(['breakdown', 'test'], { old: true })
+  const user = userEvent.setup()
+  await screen.findByRole('button', { name: 'Divvy up' })
+  await user.click(screen.getByRole('button', { name: /Total paid/ }))
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, session: { ...detail.session, totalPaidCents: 200 } })
+  const input = screen.getByLabelText('Total paid, including tax and tip ($)')
+  await user.clear(input)
+  await user.type(input, '2.00')
+  fireEvent.blur(input)
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+  expect((screen.getByRole('button', { name: /Review split/ }) as HTMLButtonElement).disabled).toBe(true)
+  finish()
+  await waitFor(() => expect((screen.getByRole('button', { name: /Review split/ }) as HTMLButtonElement).disabled).toBe(false))
+  expect(client.getQueryState(['breakdown', 'test'])?.isInvalidated).toBe(true)
 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useLocation } from 'wouter'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { Section } from '../components/ui/Section'
@@ -52,6 +52,13 @@ export default function BillWorkspace() {
   const [, navigate] = useLocation()
   const qc = useQueryClient()
   const ensure = useEnsureSession(routeId)
+  const [writeCount, setWriteCount] = useState(0)
+  const [totalHasDraft, setTotalHasDraft] = useState(false)
+  const pendingPortions = useIsMutating({ mutationKey: ['portions', routeId] })
+  async function write<T>(operation: () => Promise<T>): Promise<T> {
+    setWriteCount((count) => count + 1)
+    try { return await operation() } finally { setWriteCount((count) => count - 1) }
+  }
   const draftKey = ['itemDraft', routeId ?? 'new']
   const initialDraft = useRef(qc.getQueryData<ItemDraft>(draftKey) ?? EMPTY_ITEM_DRAFT).current
   const draftRef = useRef(initialDraft)
@@ -68,7 +75,7 @@ export default function BillWorkspace() {
     }
   }
 
-  const { data, error, isLoading } = useQuery({
+  const { data, error, isLoading, isFetching } = useQuery({
     queryKey: ['session', routeId],
     queryFn: () => api.getSession(routeId!),
     enabled: !!routeId,
@@ -88,7 +95,10 @@ export default function BillWorkspace() {
   })
 
   function invalidate(id: string) {
-    qc.invalidateQueries({ queryKey: ['session', id] })
+    return Promise.all([
+      qc.invalidateQueries({ queryKey: ['session', id] }),
+      qc.invalidateQueries({ queryKey: ['breakdown', id] }),
+    ])
   }
 
   function setReceiptFlow(id: string, flow: ReceiptFlow) {
@@ -207,24 +217,24 @@ export default function BillWorkspace() {
     }
   }
 
-  const addDish = async (dish: { name: string; unitPriceCents: number }) => {
+  const addDish = (dish: { name: string; unitPriceCents: number }) => write(async () => {
     if (receiptBusy) throw new Error('Wait for the receipt scan to finish before adding items.')
     const id = await ensure()
     await api.addDish(id, dish)
     recordDraft(EMPTY_ITEM_DRAFT)
-    invalidate(id)
+    await invalidate(id)
     openCreatedBill(id, true)
-  }
-  const updateDish = async (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => {
+  })
+  const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
     await api.updateDish(dishId, patch)
-    if (routeId) invalidate(routeId)
-  }
-  const deleteDish = async (dishId: string) => {
+    if (routeId) await invalidate(routeId)
+  })
+  const deleteDish = (dishId: string) => write(async () => {
     await api.deleteDish(dishId)
-    if (routeId) invalidate(routeId)
-  }
+    if (routeId) await invalidate(routeId)
+  })
 
-  const addPeopleMany = async (names: string[]): Promise<string[]> => {
+  const addPeopleMany = (names: string[]): Promise<string[]> => write(async () => {
     const id = await ensure()
     const failed: string[] = []
     for (const name of names) {
@@ -234,27 +244,28 @@ export default function BillWorkspace() {
         failed.push(name)
       }
     }
-    invalidate(id)
+    await invalidate(id)
     if (failed.length < names.length) openCreatedBill(id)
     return failed
-  }
-  const renamePerson = async (personId: string, name: string) => {
+  })
+  const renamePerson = (personId: string, name: string) => write(async () => {
     await api.renamePerson(personId, name)
-    if (routeId) invalidate(routeId)
-  }
-  const deletePerson = async (personId: string) => {
+    if (routeId) await invalidate(routeId)
+  })
+  const deletePerson = (personId: string) => write(async () => {
     await api.deletePerson(personId)
-    if (routeId) invalidate(routeId)
-  }
+    if (routeId) await invalidate(routeId)
+  })
 
-  const saveTotalPaid = async (cents: number) => {
+  const saveTotalPaid = (cents: number) => write(async () => {
     const id = await ensure()
     await api.updateSession(id, { totalPaidCents: cents })
-    invalidate(id)
+    await invalidate(id)
     openCreatedBill(id)
-  }
+  })
 
   const upsertPortion = useMutation({
+    mutationKey: ['portions', routeId],
     mutationFn: async (vars: { dishId: string; personId: string; shares: number }) => {
       const id = await ensure()
       await api.upsertPortion(vars.dishId, vars.personId, vars.shares)
@@ -278,7 +289,7 @@ export default function BillWorkspace() {
       if (ctx?.prev && routeId) qc.setQueryData(['session', routeId], ctx.prev)
     },
     onSettled: () => {
-      if (routeId) qc.invalidateQueries({ queryKey: ['session', routeId] })
+      if (routeId) return invalidate(routeId)
     },
   })
 
@@ -290,6 +301,7 @@ export default function BillWorkspace() {
   }
 
   function goToSettle() {
+    if (receiptBusy || receiptHasDraft || totalHasDraft || writeCount > 0 || pendingPortions > 0 || isFetching) return
     navigate(`/bill/${routeId}/settle`)
   }
 
@@ -368,6 +380,7 @@ export default function BillWorkspace() {
           totalPaidCents={session?.totalPaidCents ?? null}
           fromReceipt={dishes.some((d) => d.source === 'llm_extracted')}
           onSave={saveTotalPaid}
+          onDirtyChange={setTotalHasDraft}
         />
       </Section>
 
@@ -398,7 +411,7 @@ export default function BillWorkspace() {
         <span className="font-receipt text-sm text-foreground-muted">
           {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
         </span>
-        <Button disabled={receiptBusy || receiptHasDraft || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+        <Button disabled={receiptBusy || receiptHasDraft || totalHasDraft || writeCount > 0 || pendingPortions > 0 || isFetching || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
           {unassigned.length > 0 && dishes.length > 0 ? 'Preview incomplete split →' : 'Review split →'}
         </Button>
       </div>
