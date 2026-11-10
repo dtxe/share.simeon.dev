@@ -66,7 +66,7 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
       if (!group.personIds.length) return null
       const key = group.personIds[0]
       return <section key={key} className={`${card} space-y-3`}>
-        <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{group.name}</h2>{group.origin === 'suggested' && group.personIds.length > 1 && <Badge>Suggested</Badge>}{group.origin === 'separate' && <Badge>New person</Badge>}<Button disabled={save.isPending} variant="ghost" onClick={() => setRenaming(key)}>Rename</Button></div>
+        <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{group.name}</h2>{group.origin === 'suggested' && group.personIds.length > 1 && <Badge>Suggested</Badge>}{group.origin === 'separate' && <Badge>New person</Badge>}{renaming !== key && <Button disabled={save.isPending} variant="ghost" onClick={() => setRenaming(key)}>Rename</Button>}</div>
         {renaming === key && <label className="block text-sm">Name on this Tab<input autoFocus disabled={save.isPending} className={field} value={group.name} onChange={event => { const name = Array.from(event.target.value).slice(0, 50).join(''); setGroups(groups.map((item, i) => i === index ? { ...item, name } : item)); change() }} /></label>}
         {group.origin === 'separate' && <p className="text-sm text-foreground-muted">Give this person a different name so people can tell them apart.</p>}
         {group.personIds.map(personId => {

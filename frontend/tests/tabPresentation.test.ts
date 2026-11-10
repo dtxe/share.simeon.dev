@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { billFixHref, billIssues, knownPersonAmount, personHasOpenAmounts, plural, sameNameCandidates } from '../src/screens/tabs/tabPresentation.ts'
+import { billFixHref, billIssues, knownPersonAmount, personHasOpenAmounts, plural, sameNameCandidates, totalExclusionCopy } from '../src/screens/tabs/tabPresentation.ts'
 import { readTabContext } from '../src/lib/tabContext.ts'
 import type { TabBill } from '../src/lib/api.ts'
 
@@ -13,6 +13,15 @@ test('unassigned money explains impact and offers one specific action without du
   assert.match(issues[0].explanation, /\$22\.00.*not included/)
   assert.equal(issues[0].action, 'Assign item')
   assert.match(issues[0].publicExplanation, /sender/)
+})
+
+test('the total caveat names every excluded bill and positive residual, not only missing totals', () => {
+  const coffee = { ...bill, id: 'coffee', title: 'Coffee stop', totalPaidCents: null, missingTotal: true, allocationGapCents: 0 }
+  const dinner = { ...bill, title: 'Friday dinner at Miku' }
+  assert.equal(totalExclusionCopy([dinner, coffee]), 'Does not include Coffee stop and $22.00 of Friday dinner at Miku yet.')
+  assert.equal(totalExclusionCopy([dinner]), 'Does not include $22.00 of Friday dinner at Miku yet.')
+  assert.equal(totalExclusionCopy([{ ...dinner, allocationGapCents: 0 }]), null)
+  assert.equal(totalExclusionCopy([{ ...dinner, allocationGapCents: -100 }]), null)
 })
 
 test('missing total has an owner action and a distinct recipient explanation, not a zero share', () => {

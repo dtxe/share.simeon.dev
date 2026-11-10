@@ -6,7 +6,7 @@ import { Badge } from '../../components/ui/Badge'
 import type { TabTotals } from '../../lib/api'
 import { card, errorText } from './tabStyles'
 import { formatCents } from '../../lib/split'
-import { billFixHref, billIssues, plural, type DisplayBill } from './tabPresentation'
+import { billFixHref, billIssues, plural, totalExclusionCopy, type DisplayBill } from './tabPresentation'
 
 export function LoadingError({ error, retry }: { error: unknown; retry: () => void }) {
   return <main className="mx-auto max-w-md p-6">{error ? <><p role="alert">{errorText(error)}</p><Button variant="secondary" onClick={retry}>Try again</Button></> : <p>Loading Tab…</p>}</main>
@@ -23,6 +23,7 @@ export function PersonMoney({ amount, provisional = false }: { amount: number | 
 
 export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: DisplayBill[] }) {
   if (!bills.length) return null
+  const exclusions = totalExclusionCopy(bills)
   return <section className={`${card} space-y-3`} aria-label="Tab total">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-sm text-foreground-muted">People’s total</span>
@@ -32,9 +33,7 @@ export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: Dis
       </Badge>
     </div>
     <p className="font-receipt text-2xl font-semibold tabular-nums">{formatCents(totals.allocatedCents)}</p>
-    {totals.missingTotalCount > 0 && <p className="text-sm text-foreground-muted">
-      Does not include {bills.filter(bill => bill.missingTotal).map(bill => bill.title).join(', ')} yet.
-    </p>}
+    {exclusions && <p className="text-sm text-foreground-muted">{exclusions}</p>}
   </section>
 }
 
@@ -71,7 +70,7 @@ export function TabIssues({ totals, bills, tabId, onReviewPeople }: {
       </Link>}
     </div>)}
     {totals.pendingPeopleCount > 0 && <div className="space-y-1 border-t border-warning/20 pt-3 text-sm">
-      <Badge tone="attention">{plural(totals.pendingPeopleCount, 'person', 'people')} to confirm</Badge>
+      <div className="flex flex-wrap items-center gap-2"><strong>People</strong><Badge tone="attention">{plural(totals.pendingPeopleCount, 'person', 'people')} to confirm</Badge></div>
       <p>{owner ? 'New bill entries are shown separately until you confirm who they belong to.' : 'Some bill entries are shown separately while the person who shared this Tab confirms who they belong to.'}</p>
       {owner && onReviewPeople && <Button variant="ghost" className="-ml-3 px-3 underline" onClick={onReviewPeople}>{totals.pendingPeopleCount === 1 ? 'Confirm person' : 'Review people'}<ArrowRight size={14} aria-hidden="true" /></Button>}
     </div>}

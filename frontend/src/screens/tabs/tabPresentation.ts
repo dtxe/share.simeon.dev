@@ -57,6 +57,15 @@ export function billIssues(bill: DisplayBill): BillIssue[] {
   return issues
 }
 
+export function totalExclusionCopy(bills: DisplayBill[]): string | null {
+  const excluded = [
+    ...bills.filter(bill => bill.missingTotal || bill.totalPaidCents === null).map(bill => bill.title),
+    ...bills.filter(bill => !bill.missingTotal && bill.totalPaidCents !== null && bill.allocationGapCents > 0)
+      .map(bill => `${formatCents(bill.allocationGapCents)} of ${bill.title}`),
+  ]
+  return excluded.length ? `Does not include ${new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(excluded)} yet.` : null
+}
+
 export function knownPersonAmount(amount: number, bills: DisplayBill[]): number | null {
   return bills.length > 0 && bills.every(bill => bill.missingTotal || bill.totalPaidCents === null) ? null : amount
 }

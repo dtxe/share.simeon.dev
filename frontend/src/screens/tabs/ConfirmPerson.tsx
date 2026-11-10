@@ -94,7 +94,7 @@ export function ConfirmPerson({ tab, personId, onClose, onConfirmed }: {
       <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
       <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[90dvh] max-w-md flex-col rounded-t-2xl bg-surface p-5">
         <Drawer.Title className="text-lg font-semibold">Confirm {person?.name ?? 'person'}</Drawer.Title>
-        <Drawer.Description className="mt-2 text-sm text-foreground-muted">Who is {person?.name} from {bill?.title ?? 'this bill'}? Choose an existing person, or keep this entry separate.</Drawer.Description>
+        <Drawer.Description className="mt-2 text-sm text-foreground-muted">Who is {person?.name} from {bill?.title ?? 'this bill'}? Choose an existing person or a different person.</Drawer.Description>
         <fieldset disabled={busy} className="my-4 space-y-2 overflow-y-auto">
           <legend className="sr-only">Who this bill entry belongs to</legend>
           {snapshot.people.map(target => <label key={target.id} className="flex min-h-14 cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
