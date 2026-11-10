@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { formatCents } from '../lib/split'
 import { PersonBreakdownCard } from '../components/PersonBreakdownCard'
 import { ReceiptImage } from '../components/ReceiptImage'
+import { AllocationExplanation } from '../components/AllocationExplanation'
 
 export default function SharedView() {
   const { token } = useParams<{ token: string }>()
@@ -60,6 +61,8 @@ export default function SharedView() {
         </div>
       </div>
 
+      <AllocationExplanation />
+
       {data.notes && (
         <section className="rounded-xl border border-border bg-surface p-4">
           <h2 className="text-sm font-medium">Notes</h2>
@@ -72,7 +75,7 @@ export default function SharedView() {
           const person = data.people.find((person) => person.id === p.personId)
           if (!person) return null
           return canExpand ? (
-            <PersonBreakdownCard key={p.personId} person={person} owedCents={p.owedCents} dishes={dishes} portions={portions} />
+            <PersonBreakdownCard key={p.personId} person={person} owedCents={p.owedCents} dishes={dishes} portions={portions} adjustmentCents={taxTip} />
           ) : (
             <div key={p.personId} className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
               <span className="font-medium">{person.name}</span>

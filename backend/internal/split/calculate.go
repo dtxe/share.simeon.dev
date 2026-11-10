@@ -32,6 +32,7 @@ type PersonBreakdown struct {
 }
 
 type Result struct {
+	DishCount         int               `json:"-"`
 	SubtotalCents     int64             `json:"subtotalCents"`
 	People            []PersonBreakdown `json:"people"`
 	UnassignedDishIDs []string          `json:"unassignedDishIds"`
@@ -72,12 +73,15 @@ func Compute(dishes []Dish, portions []Portion, peopleIDs []string, totalPaidCen
 	rawCents := make(map[string]float64, len(peopleIDs))
 	for _, personID := range peopleIDs {
 		var raw float64
-		for dishID, shares := range personShareOfDish[personID] {
-			total := dishTotalShares[dishID]
+		// Use input order, not randomized map iteration, so equal remainders
+		// are stable and the frontend preview can mirror the calculation.
+		for _, dish := range dishes {
+			shares := personShareOfDish[personID][dish.ID]
+			total := dishTotalShares[dish.ID]
 			if total <= 0 {
 				continue
 			}
-			raw += (shares / total) * float64(lineTotal[dishID])
+			raw += (shares / total) * float64(lineTotal[dish.ID])
 		}
 		rawCents[personID] = raw
 	}
@@ -130,6 +134,7 @@ func Compute(dishes []Dish, portions []Portion, peopleIDs []string, totalPaidCen
 	}
 
 	return Result{
+		DishCount:         len(dishes),
 		SubtotalCents:     subtotalCents,
 		People:            out,
 		UnassignedDishIDs: unassigned,

@@ -20,12 +20,14 @@ export function PersonBreakdownCard({
   owedCents,
   dishes,
   portions,
+  adjustmentCents,
   defaultOpen = false,
 }: {
   person: { id: string; name: string; sortOrder: number }
   owedCents: number
   dishes: BreakdownDish[]
   portions: BreakdownPortion[]
+  adjustmentCents: number | null
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
@@ -42,7 +44,8 @@ export function PersonBreakdownCard({
     if (total <= 0) continue
     const base = Math.round((d.unitPriceCents * mine) / total)
     baseSum += base
-    lines.push({ label: d.name, pct: `${formatShare(mine)}/${formatShare(total)} = ${Math.round((mine / total) * 100)}%`, cents: base })
+    const pct = (mine / total) * 100
+    lines.push({ label: d.name, pct: `${formatShare(mine)}/${formatShare(total)} ${Number.isInteger(pct) ? '=' : '≈'} ${Number(pct.toFixed(1))}%`, cents: base })
   }
   const taxTip = owedCents - baseSum
 
@@ -75,7 +78,7 @@ export function PersonBreakdownCard({
           {Math.abs(taxTip) >= 1 && (
             <div className="flex items-center justify-between gap-2 py-0.5 text-foreground-muted">
               <span />
-              <span className="flex-1 truncate px-2">{taxTip >= 0 ? 'Taxes and tip' : 'Discount'}</span>
+              <span className="flex-1 truncate px-2">{adjustmentCents == null || adjustmentCents === 0 ? 'Rounding' : adjustmentCents > 0 ? 'Tax/tip & rounding' : 'Discount & rounding'}</span>
               <span>{formatCents(taxTip)}</span>
             </div>
           )}

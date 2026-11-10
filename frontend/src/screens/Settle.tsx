@@ -5,6 +5,7 @@ import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { PersonBreakdownCard } from '../components/PersonBreakdownCard'
 import { ReceiptImage } from '../components/ReceiptImage'
+import { AllocationExplanation } from '../components/AllocationExplanation'
 import { ShareLinkDrawer } from '../components/ShareLinkDrawer'
 import { Button } from '../components/ui/Button'
 import { api, isAuthError, type Dish, type Person, type Portion } from '../lib/api'
@@ -91,7 +92,7 @@ export default function SettleScreen() {
   const suggestion = session
     ? [session.restaurantName, session.billDate ? new Date(session.billDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null]
         .filter(Boolean)
-        .join(' · ') || `Bill · ${new Date(session.createdAt).toLocaleDateString()}`
+        .join(' · ') || `Bill · ${new Date(session.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
     : ''
 
   return (
@@ -121,6 +122,8 @@ export default function SettleScreen() {
         </div>
       </div>
 
+      <AllocationExplanation />
+
       {session && <NotesField ref={notesField} notes={session.notes} onSave={(notes) => updateNotes.mutateAsync(notes)} />}
 
       {result && result.unassignedDishIds && result.unassignedDishIds.length > 0 && (
@@ -136,7 +139,7 @@ export default function SettleScreen() {
       <div className="flex flex-col gap-2">
         {people.map((p, i) => {
           const owed = result?.people.find((r) => r.personId === p.id)?.owedCents ?? 0
-          return <PersonBreakdownCard key={p.id} person={p} owedCents={owed} dishes={dishes} portions={portions} defaultOpen={i === 0} />
+          return <PersonBreakdownCard key={p.id} person={p} owedCents={owed} dishes={dishes} portions={portions} adjustmentCents={taxTip} defaultOpen={i === 0} />
         })}
       </div>
 
@@ -295,7 +298,9 @@ function TitleField({
 
   return (
     <div className="text-center">
+      <label htmlFor="bill-title" className="mb-1 block text-xs text-foreground-muted">Bill name · tap to edit</label>
       <input
+        id="bill-title"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onBlur={commit}

@@ -356,7 +356,7 @@ func (s *Store) ListPortionsPublic(ctx context.Context, sessionID string) ([]Por
 func (s *Store) listPeopleUnchecked(ctx context.Context, sessionID string) ([]Person, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id::text, name, sort_order FROM people
-		WHERE session_id = $1 ORDER BY sort_order
+		WHERE session_id = $1 ORDER BY sort_order, id
 	`, sessionID)
 	if err != nil {
 		return nil, err
@@ -446,7 +446,7 @@ func (s *Store) ListDishes(ctx context.Context, sessionID, ownerUserID string) (
 func (s *Store) listDishesUnchecked(ctx context.Context, sessionID string) ([]Dish, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id::text, name, unit_price_cents, quantity, sort_order, source
-		FROM dishes WHERE session_id = $1 ORDER BY sort_order
+		FROM dishes WHERE session_id = $1 ORDER BY sort_order, id
 	`, sessionID)
 	if err != nil {
 		return nil, err
@@ -684,7 +684,7 @@ func (s *Store) GetBreakdownByViewToken(ctx context.Context, rawToken string) (*
 }
 
 func (s *Store) computeBreakdown(ctx context.Context, sess *BillSession) (*BillSession, split.Result, error) {
-	dishRows, err := s.Pool.Query(ctx, `SELECT id::text, unit_price_cents, quantity FROM dishes WHERE session_id = $1`, sess.ID)
+	dishRows, err := s.Pool.Query(ctx, `SELECT id::text, unit_price_cents, quantity FROM dishes WHERE session_id = $1 ORDER BY sort_order, id`, sess.ID)
 	if err != nil {
 		return nil, split.Result{}, err
 	}
@@ -702,7 +702,7 @@ func (s *Store) computeBreakdown(ctx context.Context, sess *BillSession) (*BillS
 		return nil, split.Result{}, err
 	}
 
-	peopleRows, err := s.Pool.Query(ctx, `SELECT id::text FROM people WHERE session_id = $1 ORDER BY sort_order`, sess.ID)
+	peopleRows, err := s.Pool.Query(ctx, `SELECT id::text FROM people WHERE session_id = $1 ORDER BY sort_order, id`, sess.ID)
 	if err != nil {
 		return nil, split.Result{}, err
 	}

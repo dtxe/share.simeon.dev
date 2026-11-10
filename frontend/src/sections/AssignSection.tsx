@@ -55,11 +55,12 @@ export function AssignSection({
         value={mode}
         onChange={setMode}
         options={[
-          { value: 'item', label: unassigned.size > 0 ? `By item (${unassigned.size} left)` : 'By item' },
+          { value: 'item', label: unassigned.size > 0 ? `By item (${unassigned.size} unassigned)` : 'By item' },
           { value: 'person', label: 'By person' },
         ]}
       />
-      <p className="text-xs text-foreground-muted">Same split, two views — use whichever is faster.</p>
+      <p className="text-xs text-foreground-muted">Same split, two views. Shares are relative, not quantities: 1 each splits equally; 2 and 1 split ⅔ and ⅓.</p>
+      <p className="text-xs text-foreground-muted">Item amounts exclude tax/tip. Person totals include the entered total's adjustment.</p>
 
       {mode === 'item' ? (
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
@@ -73,6 +74,7 @@ export function AssignSection({
                 <button
                   type="button"
                   onClick={() => setExpandedDishId(expanded ? null : d.id)}
+                  aria-expanded={expanded}
                   className="flex w-full items-center justify-between gap-2 p-3 text-left"
                 >
                   <span className="flex items-center gap-2">
@@ -96,21 +98,19 @@ export function AssignSection({
                       const mine = shares[p.id] ?? 0
                       return (
                         <div key={p.id} className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-2">
-                            <Avatar name={p.name} sortOrder={p.sortOrder} size={28} />
-                            <span className="text-sm">{p.name}</span>
-                            {mine > 0 && total > 0 && (
-                              <span className="text-xs text-foreground-muted">
-                                {mine}/{total}
-                              </span>
-                            )}
+                          <span className="flex min-w-0 flex-col gap-1">
+                            <span className="flex items-center gap-2">
+                              <Avatar name={p.name} sortOrder={p.sortOrder} size={28} />
+                              <span className="break-words text-sm">{p.name}</span>
+                            </span>
+                            <ShareFraction mine={mine} total={total} cents={d.unitPriceCents} />
                           </span>
-                          <Stepper value={mine} onChange={(next) => onAdjust(d.id, p.id, next)} />
+                          <Stepper value={mine} label={`${p.name}'s shares of ${d.name}`} onChange={(next) => onAdjust(d.id, p.id, next)} />
                         </div>
                       )
                     })}
                     <Button size="sm" variant="ghost" className="self-start" onClick={() => onSplitEvenly(d.id)}>
-                      Split evenly
+                      Split this item equally among all {people.length} {people.length === 1 ? 'person' : 'people'}
                     </Button>
                   </div>
                 )}
@@ -127,6 +127,7 @@ export function AssignSection({
                 <button
                   type="button"
                   onClick={() => setExpandedPersonId(expanded ? null : p.id)}
+                  aria-expanded={expanded}
                   className="flex w-full items-center justify-between gap-2 p-3 text-left"
                 >
                   <span className="flex items-center gap-2">
@@ -141,13 +142,11 @@ export function AssignSection({
                       const mine = sharesByDish[d.id]?.[p.id] ?? 0
                       return (
                         <div key={d.id} className="flex items-center justify-between gap-2">
-                          <span className="text-sm">{d.name}</span>
-                          <span className="flex items-center gap-2">
-                            <span className="font-receipt text-xs text-foreground-muted">
-                              {formatCents(d.unitPriceCents)}
-                            </span>
-                            <Stepper value={mine} onChange={(next) => onAdjust(d.id, p.id, next)} />
+                          <span className="flex min-w-0 flex-col gap-1">
+                            <span className="break-words text-sm">{d.name}</span>
+                            <ShareFraction mine={mine} total={totalSharesByDish[d.id] ?? 0} cents={d.unitPriceCents} />
                           </span>
+                          <Stepper value={mine} label={`${p.name}'s shares of ${d.name}`} onChange={(next) => onAdjust(d.id, p.id, next)} />
                         </div>
                       )
                     })}
@@ -160,4 +159,10 @@ export function AssignSection({
       )}
     </div>
   )
+}
+
+function ShareFraction({ mine, total, cents }: { mine: number; total: number; cents: number }) {
+  return <span className="font-receipt text-xs text-foreground-muted">
+    {total > 0 ? `${mine}/${total} shares · ${formatCents(Math.round(cents * mine / total))}` : 'Unassigned'}
+  </span>
 }

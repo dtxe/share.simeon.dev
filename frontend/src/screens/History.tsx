@@ -68,7 +68,10 @@ function BillRow({ bill, onOpen }: { bill: SessionSummary; onOpen: () => void })
             <span className="block text-xs text-foreground-muted">{new Date(bill.updatedAt).toLocaleDateString()}</span>
           </span>
         </span>
-        <span className="font-receipt text-sm font-medium">{formatCents(bill.subtotalCents)}</span>
+        <span className="shrink-0 text-right">
+          <span className="block font-receipt text-sm font-medium">{formatCents(bill.totalPaidCents ?? bill.subtotalCents)}</span>
+          <span className="block text-xs text-foreground-muted">{bill.totalPaidCents != null ? 'Total paid' : 'Subtotal'}</span>
+        </span>
       </button>
     </li>
   )
