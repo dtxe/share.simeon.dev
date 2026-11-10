@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 export function SegmentedControl<T extends string>({
   value,
   onChange,
@@ -6,7 +8,7 @@ export function SegmentedControl<T extends string>({
 }: {
   value: T
   onChange: (next: T) => void
-  options: { value: T; label: string }[]
+  options: { value: T; label: ReactNode }[]
   'aria-label'?: string
 }) {
   return (

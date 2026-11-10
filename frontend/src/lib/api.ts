@@ -123,7 +123,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!identityRequest && generation !== identityGeneration()) throw new Error('Identity changed')
   if (!res.ok) {
-    let message = `request failed (${res.status})`
+    let message = `Request failed: HTTP ${res.status}`
     try {
       const body = await res.json()
       if (body?.error) message = body.error
@@ -154,6 +154,8 @@ export const api = {
   createTab: (title: string, billIds: string[]) => request<TabDetail>('/tabs', { method: 'POST', body: JSON.stringify({ title, billIds }) }),
   updateTab: (id: string, patch: { revision: string; title?: string; notes?: string; billIds?: string[] }) => request<TabDetail>(`/tabs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   saveTabPeople: (id: string, revision: string, people: TabGroup[]) => request<TabDetail>(`/tabs/${enc(id)}/people`, { method: 'PUT', body: JSON.stringify({ revision, people }) }),
+  resolveTabPerson: (id: string, input: { revision: string; personId: string; tabPersonId?: string; name?: string }) =>
+    request<TabDetail>(`/tabs/${enc(id)}/people/resolve`, { method: 'POST', body: JSON.stringify(input) }),
   deleteTab: (id: string) => request<void>(`/tabs/${enc(id)}`, { method: 'DELETE' }),
   shareTab: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share`, { method: 'POST' }),
   rotateTabShare: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share/rotate`, { method: 'POST' }),
@@ -228,7 +230,7 @@ export const api = {
       } catch {
         // ignore non-JSON error bodies
       }
-      throw new ApiError(res.status, message || `Upload failed (HTTP ${res.status}).`)
+      throw new ApiError(res.status, message || `Upload failed: HTTP ${res.status}.`)
     }
     window.dispatchEvent(new Event('share:bill-changed'))
   },

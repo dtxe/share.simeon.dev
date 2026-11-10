@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatCents } from '../lib/split'
 import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
 
 export function TotalPaidSection({
   subtotalCents,
@@ -36,6 +37,7 @@ export function TotalPaidSection({
         <span className="text-lg">$</span>
         <input
           inputMode="decimal"
+          aria-label="Bill total paid"
           value={value}
           onChange={(e) => {
             userEdited.current = true
@@ -47,11 +49,11 @@ export function TotalPaidSection({
         />
       </div>
       {parsed != null && (
-        <p className="font-receipt text-sm text-foreground-muted">
-          {delta >= 0 ? '+' : ''}
-          {formatCents(delta)} ({pct.toFixed(1)}%) vs subtotal {formatCents(subtotalCents)}
-          {fromReceipt && !userEdited.current && ' · from your receipt — tap to adjust'}
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-foreground-muted">
+          <span className="font-receipt">{delta >= 0 ? '+' : ''}{formatCents(delta)} compared with subtotal {formatCents(subtotalCents)}</span>
+          <Badge>{pct.toFixed(1)}%</Badge>
+          {fromReceipt && !userEdited.current && <Badge>From receipt</Badge>}
+        </div>
       )}
       {parsed == null && (
         <Button
