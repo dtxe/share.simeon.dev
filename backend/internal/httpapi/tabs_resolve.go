@@ -103,6 +103,7 @@ func (s *Server) handleTabPersonResolve(w http.ResponseWriter, r *http.Request) 
 		if b.Name != nil {
 			name = *b.Name
 		}
+		name = strings.TrimSpace(name)
 		if !validTabString(name, 50) {
 			err = errTabInvalid
 		} else {
