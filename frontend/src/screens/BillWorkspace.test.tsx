@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Route, Router, Switch } from 'wouter'
 import userEvent from '@testing-library/user-event'
@@ -27,13 +27,15 @@ function mount(data: SessionDetail) {
 }
 
 function mountNew() {
-  const { hook } = memoryLocation({ path: '/' })
+  const location = memoryLocation({ path: '/' })
+  const { hook } = location
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><Router hook={hook}><Switch>
     <Route path="/">{() => <BillWorkspace key="new" />}</Route>
     <Route path="/bill/:id">{(params) => <BillWorkspace key={params.id} />}</Route>
+    <Route path="/history">History destination</Route>
   </Switch></Router></QueryClientProvider>)
-  return userEvent.setup()
+  return Object.assign(userEvent.setup(), { location })
 }
 
 it('opens assignment when an existing complete bill hydrates', async () => {
@@ -124,4 +126,18 @@ it('waits for total saves and invalidates cached server breakdowns before review
   finish()
   await waitFor(() => expect((screen.getByRole('button', { name: /Review split/ }) as HTMLButtonElement).disabled).toBe(false))
   expect(client.getQueryState(['breakdown', 'test'])?.isInvalidated).toBe(true)
+})
+
+it('does not navigate back to a new bill when a scan finishes after leaving the workspace', async () => {
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
+  vi.spyOn(api, 'getSession').mockResolvedValue(detail)
+  let finish!: (result: { items: [] }) => void
+  vi.spyOn(api, 'extract').mockReturnValue(new Promise((resolve) => { finish = resolve }))
+  const user = mountNew()
+  await user.upload(document.querySelector('input[type=file]') as HTMLInputElement, new File(['fake'], 'receipt.jpg', { type: 'image/jpeg' }))
+  await waitFor(() => expect(api.extract).toHaveBeenCalledTimes(1))
+  act(() => user.location.navigate('/history'))
+  await act(async () => { finish({ items: [] }) })
+  expect(screen.getByText('History destination')).toBeTruthy()
 })

@@ -51,6 +51,8 @@ export default function BillWorkspace() {
   const { id: routeId } = useParams<{ id?: string }>()
   const [, navigate] = useLocation()
   const qc = useQueryClient()
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const ensure = useEnsureSession(routeId)
   const [writeCount, setWriteCount] = useState(0)
   const [totalHasDraft, setTotalHasDraft] = useState(false)
@@ -68,7 +70,7 @@ export default function BillWorkspace() {
     qc.setQueryData(draftKey, { ...draft, focus: false })
   }
   function openCreatedBill(id: string, focusItemEntry = false) {
-    if (!routeId) {
+    if (!routeId && mounted.current) {
       qc.setQueryData(['itemDraft', id], { ...draftRef.current, focus: focusItemEntry || !!(draftRef.current.name || draftRef.current.priceDollars) })
       qc.setQueryData(['itemDraft', 'new'], EMPTY_ITEM_DRAFT)
       navigate(`/bill/${id}`, { replace: true })
