@@ -13,6 +13,7 @@ import { useEnsureSession } from '../hooks/useEnsureSession'
 import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail } from '../lib/api'
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
+import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
 
 const EMPTY_PEOPLE: Person[] = []
 const EMPTY_DISHES: Dish[] = []
@@ -51,10 +52,20 @@ export default function BillWorkspace() {
   const [, navigate] = useLocation()
   const qc = useQueryClient()
   const ensure = useEnsureSession(routeId)
-  const [receiptHasDraft, setReceiptHasDraft] = useState(false)
-
-  function openCreatedBill(id: string) {
-    if (!routeId) navigate(`/bill/${id}`, { replace: true })
+  const draftKey = ['itemDraft', routeId ?? 'new']
+  const initialDraft = useRef(qc.getQueryData<ItemDraft>(draftKey) ?? EMPTY_ITEM_DRAFT).current
+  const draftRef = useRef(initialDraft)
+  const [receiptHasDraft, setReceiptHasDraft] = useState(!!(initialDraft.name || initialDraft.priceDollars))
+  function recordDraft(draft: ItemDraft) {
+    draftRef.current = draft
+    qc.setQueryData(draftKey, { ...draft, focus: false })
+  }
+  function openCreatedBill(id: string, focusItemEntry = false) {
+    if (!routeId) {
+      qc.setQueryData(['itemDraft', id], { ...draftRef.current, focus: focusItemEntry || !!(draftRef.current.name || draftRef.current.priceDollars) })
+      qc.setQueryData(['itemDraft', 'new'], EMPTY_ITEM_DRAFT)
+      navigate(`/bill/${id}`, { replace: true })
+    }
   }
 
   const { data, error, isLoading } = useQuery({
@@ -81,14 +92,14 @@ export default function BillWorkspace() {
   }
 
   function setReceiptFlow(id: string, flow: ReceiptFlow) {
-    if (id === 'new') {
-      setNewReceiptFlow(flow)
-    } else {
-      qc.setQueryData(['receiptFlow', id], flow)
-    }
+    // A newly created bill stays on / until the scan completes. Keep the
+    // visible progress and the eventual route's cache in sync during that gap.
+    if (!routeId || id === 'new') setNewReceiptFlow(flow)
+    if (id !== 'new') qc.setQueryData(['receiptFlow', id], flow)
   }
 
   const displayedReceiptFlow = routeId ? receiptFlow : newReceiptFlow
+  const receiptBusy = displayedReceiptFlow.stage === 'uploading' || displayedReceiptFlow.stage === 'parsing'
 
   // --- section open/collapse orchestration ---
   const [open, setOpen] = useState<Record<SectionId, boolean>>({
@@ -119,7 +130,7 @@ export default function BillWorkspace() {
     if (routeId && !data) return
     initialized.current = true
     prevComplete.current = complete
-    const firstIncomplete = dishes.length > 0 && people.length === 0
+    const firstIncomplete = (initialDraft.name || initialDraft.priceDollars) || (dishes.length > 0 && people.length === 0)
       ? 'receipt'
       : SECTION_ORDER.find((id) => !complete[id]) ?? 'assign'
     setOpen((prev) => {
@@ -197,10 +208,12 @@ export default function BillWorkspace() {
   }
 
   const addDish = async (dish: { name: string; unitPriceCents: number }) => {
+    if (receiptBusy) throw new Error('Wait for the receipt scan to finish before adding items.')
     const id = await ensure()
     await api.addDish(id, dish)
+    recordDraft(EMPTY_ITEM_DRAFT)
     invalidate(id)
-    openCreatedBill(id)
+    openCreatedBill(id, true)
   }
   const updateDish = async (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => {
     await api.updateDish(dishId, patch)
@@ -293,6 +306,7 @@ export default function BillWorkspace() {
         <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>
       </div>
 
+      <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
@@ -315,6 +329,8 @@ export default function BillWorkspace() {
           onUpdateDish={updateDish}
           onDeleteDish={deleteDish}
           onDraftChange={setReceiptHasDraft}
+          initialDraft={initialDraft}
+          onDraftUpdate={recordDraft}
           onDone={() => {
             setUserToggled((prev) => ({ ...prev, receipt: true }))
             setOpen((prev) => ({ ...prev, receipt: false, people: true }))
@@ -373,6 +389,7 @@ export default function BillWorkspace() {
         />
       </Section>
 
+      </fieldset>
       <p className="text-xs text-foreground-muted">
         {receiptHasDraft ? 'Add the pending item before reviewing.' : dishes.length === 0 || people.length === 0 ? 'Add items and people to review your split.' : unassigned.length > 0 ? 'You can preview an incomplete split, but must assign every item before sharing.' : session?.totalPaidCents == null ? 'Enter the total paid before sharing.' : 'Ready to review your split.'}
       </p>
@@ -381,7 +398,7 @@ export default function BillWorkspace() {
         <span className="font-receipt text-sm text-foreground-muted">
           {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
         </span>
-        <Button disabled={receiptHasDraft || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+        <Button disabled={receiptBusy || receiptHasDraft || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
           {unassigned.length > 0 && dishes.length > 0 ? 'Preview incomplete split →' : 'Review split →'}
         </Button>
       </div>
