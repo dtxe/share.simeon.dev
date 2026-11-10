@@ -145,6 +145,17 @@ Tracks progress against the approved plan (`docs/plan.md` is the original; `docs
 
 See `docs/tabs-plan.md` for scope/contracts and `docs/design_decisions.md` for retention/identity/public-sharing rationale. No production deployment is part of this work.
 
+## 16. Screenshot-driven Tabs UX remediation
+- [x] Fresh headed-browser exercise with before/after screenshots; independent Opus 5.5 and Kimi reviews, followed by remediation re-checks.
+- [x] Guided browse → selection → naming → people-check flow; whole-row bill selection; named person cards with explicit separation, renaming and combination choices.
+- [x] Focused person confirmation without auto-confirming other pending entries; unknown amounts distinguished from genuine zero; precise total-exclusion captions.
+- [x] Separate edit mode with only Cancel/Save, draft-preserving conflict recovery, context-preserving bill fixes, write-pending guards and retryable total entry.
+- [x] Separate status/count pills with no app-generated parenthetical qualifiers; no broad public may-change/live-update notices. Local facts and compact owner tasks remain.
+- [x] Explicit sharing and copy feedback; advanced link controls disclosed on demand; content revisions unaffected by share-link operations.
+- [x] 27 frontend tests, build/lint, full Go tests/vet and race checks passed. Backend regressions cover concurrent resolutions, exact mapping preservation, whitespace names and post-revocation content saves.
+
+Representative screenshots and the final interaction rules are in `docs/reviews/tabs-ui/README.md`.
+
 ## Final verification pass
 - [x] `docker compose up` full flow, zero login: create bill → receipt → extract → assign → breakdown → share link → incognito view — done live via curl (backend) and a real browser (frontend, agent-browser at 390×844); extract confirmed to fail gracefully (no `FIREWORKS_API_KEY` configured) rather than crash
 - [x] Second anon identity gets 404 on someone else's bill, not leakage — verified via curl (backend) and confirmed the public share view never exposes owner/session id regardless

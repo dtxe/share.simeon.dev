@@ -1,5 +1,7 @@
 # Tabs: implementation plan and API contract
 
+UI follow-up: the original control layout below is superseded by the screenshot-driven decisions in `docs/reviews/tabs-ui/README.md`. In particular, use separate status pills, mode-specific controls, local missing-value facts and compact owner tasks—not broad public warning or live-update notices.
+
 ## Approved product decisions
 
 - A **Tab** is a saved, editable collection of bills with cross-bill people mappings and aggregated amounts owed. It does not calculate who owes whom; the app does not record payers.
@@ -45,6 +47,7 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 - `GET /tabs/:id` -> `TabDetail`.
 - `PATCH /tabs/:id` body `{revision: string, title?: string, notes?: string, billIds?: string[]}` -> `TabDetail`. Membership is a complete ordered replacement, 0..50 unique owned bills; prune removed bill-person mappings atomically.
 - `PUT /tabs/:id/people` body `{revision: string, people: {id?: string, name: string, personIds: string[]}[]}` -> `TabDetail`. Full atomic replacement of canonical groups and mappings. Existing canonical IDs are Tab-scoped; omitted IDs create new groups. Require every current source person mapped exactly once; reject stale roster or stale Tab edits as 409. No cross-owner/nonmember links. Enforce containment using composite foreign keys between source person+bill, member bill+Tab, and canonical person+Tab, not independent FKs alone. Use a NOT NULL owner FK with NO ACTION so a missed account-merge path fails instead of silently losing Tabs.
+- `POST /tabs/:id/people/resolve` body `{revision: string, personId: string, tabPersonId?: string, name?: string}` -> `TabDetail`. Confirms only one currently unmapped member-bill person. An existing Tab person is selected by `tabPersonId`; otherwise create a separate person from the trimmed optional name or source name. Other pending entries remain pending. Ownership, containment and stale-revision checks are atomic.
 - `DELETE /tabs/:id` -> 204, removes only the Tab/mappings/token, not source bills.
 - `POST /tabs/:id/share` -> existing share response shape `{viewToken, shareUrl, shareLinkExists, shareLinkAvailable}` with `/t/:token` URL; idempotent get-or-create.
 - `POST /tabs/:id/share/rotate` -> same shape with new token, invalidates previous token.
@@ -67,7 +70,7 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 
 `TabTotals` has all accounting fields above, with `complete: boolean`.
 
-`revision` is an opaque string checked on every destructive replacement/metadata save. It must reflect Tab configuration changes AND source person roster/member deletion changes so a stale editor cannot silently overwrite a new source person. Backend chooses storage/hash strategy; frontend passes the last fetched revision unchanged. Source amounts may change without a conflict; summary stays authoritative.
+`revision` is an opaque string checked on every destructive replacement/metadata save. It must reflect Tab configuration changes AND source person roster/member deletion changes so a stale editor cannot silently overwrite a new source person. Backend chooses storage/hash strategy; frontend passes the last fetched revision unchanged. Source amounts may change without a conflict; summary stays authoritative. Share-token creation, rotation and revocation do not advance the content revision or invalidate a content draft.
 
 Titles: trimmed 1..100 Unicode characters. Canonical names: trimmed 1..50 Unicode characters. Notes: trimmed, max 500 Unicode characters, blank clears. Reject invalid UUIDs/bodies and bounded payloads without 500s. Reject amount sums outside safe frontend integer range.
 
