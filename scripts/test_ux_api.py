@@ -97,6 +97,24 @@ class PublicationTests(unittest.TestCase):
         self.client.request("GET", public_path, public=True, expected=404)
         self.assertEqual(self.client.request("GET", self.path)["session"]["shareLinkExists"], False)
 
+    def test_complete_rotation_invalidates_the_old_url(self):
+        person, dish = self.person(), self.dish()
+        self.assign(dish, person)
+        self.client.request("PATCH", self.path, {"totalPaidCents": 100})
+        old = self.client.request("POST", self.path + "/share")
+        new = self.client.request("POST", self.path + "/share/rotate")
+        self.assertNotEqual(old["viewToken"], new["viewToken"])
+        self.client.request("GET", "/view/" + old["viewToken"], public=True, expected=404)
+        self.client.request("GET", "/view/" + new["viewToken"], public=True)
+
+    def test_explicit_zero_total_for_a_fully_assigned_free_bill(self):
+        person, dish = self.person(), self.dish(0)
+        self.assign(dish, person)
+        self.client.request("PATCH", self.path, {"totalPaidCents": 0})
+        share = self.client.request("POST", self.path + "/share")
+        public = self.client.request("GET", "/view/" + share["viewToken"], public=True)
+        self.assertEqual(public["result"]["people"][0]["owedCents"], 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
