@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "pnpm run test:unit && pnpm run build && pnpm run lint",
-    "test:unit": "vitest run",
+    "test:unit": "tsc -p tsconfig.test.json && vitest run",
     "lint": "oxlint",
     "preview": "vite preview"
   },

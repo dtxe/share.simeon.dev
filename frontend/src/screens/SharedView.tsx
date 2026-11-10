@@ -5,6 +5,8 @@ import { formatCents } from '../lib/split'
 import { PersonBreakdownCard } from '../components/PersonBreakdownCard'
 import { ReceiptImage } from '../components/ReceiptImage'
 import { AllocationExplanation } from '../components/AllocationExplanation'
+import { IncompleteSplit } from '../components/IncompleteSplit'
+import { splitReadiness } from '../lib/readiness'
 
 export default function SharedView() {
   const { token } = useParams<{ token: string }>()
@@ -36,9 +38,11 @@ export default function SharedView() {
   const subtotalCents = data.subtotalCents
   const totalPaidCents = data.totalPaidCents
   const taxTip = totalPaidCents != null ? totalPaidCents - subtotalCents : null
+  const readiness = splitReadiness(data.result, data.dishes?.length ?? 1, data.people.length, totalPaidCents)
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 p-5">
+      <IncompleteSplit readiness={readiness} publicView />
       <header className="pt-4 text-center">
         <h1 className="text-2xl font-semibold">{data.title ?? data.restaurantName ?? 'Bill split'}</h1>
         {data.billDate && <p className="text-sm text-foreground-muted">{new Date(data.billDate).toLocaleDateString()}</p>}

@@ -16,6 +16,9 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := chi.URLParam(r, "id")
 
+	if !s.requireShareReady(w, r, sessionID, userID) {
+		return
+	}
 	link, err := s.Store.GetOrCreateShareToken(r.Context(), sessionID, userID)
 	if err != nil {
 		storeErrToStatus(w, err)
@@ -29,12 +32,42 @@ func (s *Server) handleRotateShare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.requireShareReady(w, r, chi.URLParam(r, "id"), userID) {
+		return
+	}
 	token, err := s.Store.RotateShareToken(r.Context(), chi.URLParam(r, "id"), userID)
 	if err != nil {
 		storeErrToStatus(w, err)
 		return
 	}
 	writeShareLink(w, s.Cfg.PublicBaseURL, store.ShareLink{Token: &token, Exists: true, Available: true})
+}
+
+func (s *Server) requireShareReady(w http.ResponseWriter, r *http.Request, sessionID, userID string) bool {
+	sess, result, err := s.Store.GetBreakdown(r.Context(), sessionID, userID)
+	if err != nil {
+		storeErrToStatus(w, err)
+		return false
+	}
+	if !result.ReadyToShare(sess.TotalPaidCents) {
+		writeJSONError(w, http.StatusConflict, "Finish the split before sharing: add items and people, enter total paid, and assign every item.")
+		return false
+	}
+	return true
+}
+
+// Revocation must remain possible even after editing makes a shared bill
+// incomplete. Unlike rotation this does not publish a replacement URL.
+func (s *Server) handleRevokeShare(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUser(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Store.RevokeShareToken(r.Context(), chi.URLParam(r, "id"), userID); err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeShareLink(w http.ResponseWriter, baseURL string, link store.ShareLink) {

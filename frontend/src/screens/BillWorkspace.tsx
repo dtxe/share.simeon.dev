@@ -31,7 +31,7 @@ function extractErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 503) {
     return "Scanning isn't available right now — add items below."
   }
-  return "Couldn't read the receipt — add items below."
+  return 'Scanning failed. Your photo is saved — add items below or try another photo.'
 }
 
 function uploadErrorMessage(err: unknown): string {
@@ -275,12 +275,7 @@ export default function BillWorkspace() {
     for (const p of people) upsertPortion.mutate({ dishId, personId: p.id, shares: 1 })
   }
 
-  const [confirmUnassigned, setConfirmUnassigned] = useState(false)
   function goToSettle() {
-    if (unassigned.length > 0 && !confirmUnassigned) {
-      setConfirmUnassigned(true)
-      return
-    }
     navigate(`/bill/${routeId}/settle`)
   }
 
@@ -292,7 +287,10 @@ export default function BillWorkspace() {
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
       <AppHeader />
 
-      <p className="text-sm font-medium text-foreground-muted">The bill</p>
+      <div>
+        <h1 className="text-sm font-medium">The bill</h1>
+        <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>
+      </div>
 
       <Section
         title="Receipt & items"
@@ -328,7 +326,7 @@ export default function BillWorkspace() {
         open={open.people}
         onToggle={() => toggleSection('people')}
         complete={complete.people}
-        summary={people.length > 0 ? `${people.length} people` : undefined}
+        summary={people.length > 0 ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
       >
         <PeopleSection people={people} portions={portions} onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
       </Section>
@@ -361,8 +359,8 @@ export default function BillWorkspace() {
         open={open.assign}
         onToggle={() => toggleSection('assign')}
         complete={complete.assign}
-        summary={complete.assign ? 'All matched' : undefined}
-        warn={!complete.assign && dishes.length > 0 ? <span className="text-warning">{unassigned.length} unmatched</span> : undefined}
+        summary={complete.assign ? 'All assigned' : undefined}
+        warn={!complete.assign && dishes.length > 0 ? <span className="text-warning">{unassigned.length} unassigned</span> : undefined}
       >
         <AssignSection
           people={people}
@@ -374,32 +372,16 @@ export default function BillWorkspace() {
         />
       </Section>
 
-      {confirmUnassigned && (
-        <div className="fixed inset-x-0 bottom-16 z-10 mx-auto max-w-md rounded-lg border border-warning bg-warning-soft p-3 text-sm shadow-lg">
-          <p className="mb-2">{unassigned.length} dish(es) unassigned.</p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              onClick={() => {
-                for (const dishId of unassigned) splitEvenly(dishId)
-                setConfirmUnassigned(false)
-              }}
-            >
-              Split them evenly
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setConfirmUnassigned(false)}>
-              Keep editing
-            </Button>
-          </div>
-        </div>
-      )}
+      <p className="text-xs text-foreground-muted">
+        {receiptHasDraft ? 'Add the pending item before reviewing.' : dishes.length === 0 || people.length === 0 ? 'Add items and people to review your split.' : unassigned.length > 0 ? 'You can preview an incomplete split, but must assign every item before sharing.' : session?.totalPaidCents == null ? 'Enter the total paid before sharing.' : 'Ready to review your split.'}
+      </p>
 
       <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between border-t border-border bg-background p-4">
         <span className="font-receipt text-sm text-foreground-muted">
           {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
         </span>
         <Button disabled={receiptHasDraft || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
-          Settle up →
+          {unassigned.length > 0 && dishes.length > 0 ? 'Preview incomplete split →' : 'Review split →'}
         </Button>
       </div>
     </div>
