@@ -51,6 +51,11 @@ export default function BillWorkspace() {
   const [, navigate] = useLocation()
   const qc = useQueryClient()
   const ensure = useEnsureSession(routeId)
+  const [receiptHasDraft, setReceiptHasDraft] = useState(false)
+
+  function openCreatedBill(id: string) {
+    if (!routeId) navigate(`/bill/${id}`, { replace: true })
+  }
 
   const { data, error, isLoading } = useQuery({
     queryKey: ['session', routeId],
@@ -112,7 +117,9 @@ export default function BillWorkspace() {
     if (initialized.current) return
     if (routeId && !data) return
     initialized.current = true
-    const firstIncomplete = SECTION_ORDER.find((id) => !complete[id]) ?? null
+    const firstIncomplete = dishes.length > 0 && people.length === 0
+      ? 'receipt'
+      : SECTION_ORDER.find((id) => !complete[id]) ?? 'assign'
     setOpen((prev) => {
       const next = { ...prev }
       for (const id of SECTION_ORDER) next[id] = id === firstIncomplete
@@ -130,7 +137,7 @@ export default function BillWorkspace() {
     let changed = false
     const next = { ...open }
     for (const id of SECTION_ORDER) {
-      if (id !== 'assign' && !prevComplete.current[id] && complete[id] && !userToggled[id]) {
+      if (id !== 'assign' && id !== 'receipt' && !prevComplete.current[id] && complete[id] && !userToggled[id]) {
         next[id] = false
         const idx = SECTION_ORDER.indexOf(id)
         for (let i = idx + 1; i < SECTION_ORDER.length; i++) {
@@ -183,6 +190,8 @@ export default function BillWorkspace() {
     } catch (err) {
       console.error('[receipt] upload failed', { phase, inputType: file.type, inputSize: file.size, error: err })
       setReceiptFlow(id ?? currentKey, { stage: 'failed', error: phase === 'upload' ? uploadErrorMessage(err) : extractErrorMessage(err), retryable: phase === 'extract' ? !isExtractRefused(err) : true })
+    } finally {
+      if (id) openCreatedBill(id)
     }
   }
 
@@ -190,6 +199,7 @@ export default function BillWorkspace() {
     const id = await ensure()
     await api.addDish(id, dish)
     invalidate(id)
+    openCreatedBill(id)
   }
   const updateDish = async (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => {
     await api.updateDish(dishId, patch)
@@ -211,6 +221,7 @@ export default function BillWorkspace() {
       }
     }
     invalidate(id)
+    if (failed.length < names.length) openCreatedBill(id)
     return failed
   }
   const renamePerson = async (personId: string, name: string) => {
@@ -226,6 +237,7 @@ export default function BillWorkspace() {
     const id = await ensure()
     await api.updateSession(id, { totalPaidCents: cents })
     invalidate(id)
+    openCreatedBill(id)
   }
 
   const upsertPortion = useMutation({
@@ -287,7 +299,7 @@ export default function BillWorkspace() {
         open={open.receipt}
         onToggle={() => toggleSection('receipt')}
         complete={complete.receipt}
-        summary={dishes.length > 0 ? `${dishes.length} items, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
+        summary={receiptHasDraft ? 'Item not added yet' : dishes.length > 0 ? `${dishes.length} ${dishes.length === 1 ? 'item' : 'items'}, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
       >
         <ReceiptSection
           hasReceipt={session?.hasReceipt ?? false}
@@ -303,6 +315,11 @@ export default function BillWorkspace() {
           onAddDish={addDish}
           onUpdateDish={updateDish}
           onDeleteDish={deleteDish}
+          onDraftChange={setReceiptHasDraft}
+          onDone={() => {
+            setUserToggled((prev) => ({ ...prev, receipt: true }))
+            setOpen((prev) => ({ ...prev, receipt: false, people: true }))
+          }}
         />
       </Section>
 
@@ -381,7 +398,7 @@ export default function BillWorkspace() {
         <span className="font-receipt text-sm text-foreground-muted">
           {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
         </span>
-        <Button disabled={dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+        <Button disabled={receiptHasDraft || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
           Settle up →
         </Button>
       </div>

@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2, Trash2, Upload } from 'lucide-react'
 import { type Dish } from '../lib/api'
 import { formatCents } from '../lib/split'
+import { parseMoney } from '../lib/money'
 import { Button } from '../components/ui/Button'
 import { ReceiptImage } from '../components/ReceiptImage'
 
@@ -21,6 +22,8 @@ export function ReceiptSection({
   onAddDish,
   onUpdateDish,
   onDeleteDish,
+  onDraftChange,
+  onDone,
 }: {
   hasReceipt: boolean
   loading: boolean
@@ -35,11 +38,14 @@ export function ReceiptSection({
   onAddDish: (dish: { name: string; unitPriceCents: number }) => Promise<void>
   onUpdateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => Promise<void>
   onDeleteDish: (dishId: string) => Promise<void>
+  onDraftChange: (pending: boolean) => void
+  onDone: () => void
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [confirmReupload, setConfirmReupload] = useState(false)
   const [pendingUpload, setPendingUpload] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
+  const [hasDraft, setHasDraft] = useState(false)
   const busy = pendingUpload || stage === 'uploading' || stage === 'parsing'
 
   async function startUpload(file: File) {
@@ -131,7 +137,7 @@ export function ReceiptSection({
               <button
                 type="button"
                 onClick={handleReuploadClick}
-                className="flex items-center gap-1.5 self-start text-sm font-medium text-primary"
+                className="flex min-h-11 items-center gap-1.5 self-start text-sm font-medium text-primary"
               >
                 <Upload size={16} />
                 Re-upload photo
@@ -155,7 +161,10 @@ export function ReceiptSection({
             {dishes.map((d) => (
               <DishEditorRow key={d.id} dish={d} onUpdate={(patch) => onUpdateDish(d.id, patch)} onDelete={() => onDeleteDish(d.id)} />
             ))}
-            <AddDishRow onAdd={onAddDish} />
+            <AddDishRow onAdd={onAddDish} onDraftChange={(pending) => {
+              setHasDraft(pending)
+              onDraftChange(pending)
+            }} />
           </>
         )}
       </div>
@@ -164,6 +173,9 @@ export function ReceiptSection({
         <span className="text-foreground-muted">Subtotal</span>
         <span className="font-receipt">{formatCents(subtotalCents)}</span>
       </div>
+      <Button variant="secondary" disabled={dishes.length === 0 || hasDraft || busy} onClick={onDone}>
+        Done adding items →
+      </Button>
     </div>
   )
 }
@@ -205,6 +217,7 @@ function DishEditorRow({
         onChange={(e) => setName(e.target.value)}
         onBlur={commit}
         placeholder="Item name"
+        aria-label={`Name for ${dish.name}`}
         className="min-w-0 flex-1 border-none bg-transparent focus:outline-none"
       />
       <input
@@ -212,56 +225,76 @@ function DishEditorRow({
         onChange={(e) => setPriceDollars(e.target.value)}
         onBlur={commit}
         inputMode="decimal"
+        aria-label={`Price for ${dish.name}`}
         placeholder="0.00"
         className="w-20 rounded border border-border bg-surface px-2 py-1 text-right font-receipt"
       />
-      <button type="button" onClick={() => void onDelete()} aria-label="Remove item" className="text-foreground-subtle">
+      <button type="button" onClick={() => void onDelete()} aria-label={`Remove ${dish.name}`} className="text-foreground-subtle">
         <Trash2 size={16} />
       </button>
     </div>
   )
 }
 
-function AddDishRow({ onAdd }: { onAdd: (dish: { name: string; unitPriceCents: number }) => Promise<void> }) {
+function AddDishRow({ onAdd, onDraftChange }: {
+  onAdd: (dish: { name: string; unitPriceCents: number }) => Promise<void>
+  onDraftChange: (pending: boolean) => void
+}) {
   const [name, setName] = useState('')
   const [priceDollars, setPriceDollars] = useState('')
-  // Guards against both a premature submit while the user is still tabbing
-  // through the row (this only fires from the price field, the last one in
-  // the row), and a double-submit race if price's blur fires again before the
-  // async add's local-state reset has landed.
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const hasDraft = name !== '' || priceDollars !== '' || submitting
+  const onDraftChangeRef = useRef(onDraftChange)
+  onDraftChangeRef.current = onDraftChange
+  useEffect(() => { onDraftChangeRef.current(hasDraft) }, [hasDraft])
 
-  async function commit() {
+  async function commit(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submittingRef.current) return
     const trimmedName = name.trim()
-    if (!trimmedName || submittingRef.current) return
+    const cents = parseMoney(priceDollars)
+    if (!trimmedName || cents == null || Math.abs(cents) > 10_000_000) {
+      setError('Enter an item name and a price (up to two decimal places). Use 0 for a free item.')
+      return
+    }
     submittingRef.current = true
-    const cents = Math.round(parseFloat(priceDollars || '0') * 100) || 0
-    setName('')
-    setPriceDollars('')
+    setSubmitting(true)
+    setError(null)
     try {
       await onAdd({ name: trimmedName, unitPriceCents: cents })
+      setName('')
+      setPriceDollars('')
+      nameRef.current?.focus()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add item. Try again.')
     } finally {
       submittingRef.current = false
+      setSubmitting(false)
     }
   }
 
   return (
-    <div className="flex items-center gap-2 p-3">
-      <input
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="+ Add item"
-        className="min-w-0 flex-1 border-none bg-transparent text-primary focus:outline-none"
-      />
-      <input
-        value={priceDollars}
-        onChange={(e) => setPriceDollars(e.target.value)}
-        onBlur={() => void commit()}
-        inputMode="decimal"
-        placeholder="0.00"
-        className="w-20 rounded border border-border bg-surface px-2 py-1 text-right font-receipt"
-      />
-      <span className="w-4" />
-    </div>
+    <form onSubmit={(event) => void commit(event)} className="flex flex-col gap-2 p-3" aria-label="Add item">
+      <div className="flex gap-2">
+        <label className="min-w-0 flex-1 text-xs text-foreground-muted">
+          Item name
+          <input ref={nameRef} value={name} readOnly={submitting} maxLength={200}
+            onChange={(e) => setName(e.target.value)} placeholder="e.g. Dumplings"
+            className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2 text-sm text-foreground" />
+        </label>
+        <label className="w-24 text-xs text-foreground-muted">
+          Price ($)
+          <input value={priceDollars} readOnly={submitting} onChange={(e) => setPriceDollars(e.target.value)}
+            inputMode="decimal" placeholder="0.00"
+            className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2 text-right font-receipt text-sm text-foreground" />
+        </label>
+      </div>
+      <Button type="submit" disabled={submitting || !hasDraft}>{submitting ? 'Adding…' : 'Add item'}</Button>
+      {hasDraft && <p className="text-xs text-foreground-muted">Not added to the subtotal until you press Add item or Enter.</p>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </form>
   )
 }
