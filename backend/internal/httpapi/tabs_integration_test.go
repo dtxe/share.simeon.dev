@@ -226,6 +226,120 @@ func TestTabsAPI(t *testing.T) {
 	if len(secondTab.People) != 2 || secondTab.People[1].Name != "Separate" || secondTab.Totals.PendingPeople != 0 {
 		t.Fatalf("named resolution: %+v", secondTab)
 	}
+	// Competing resolutions preserve every other mapping and source record.
+	var padded, blank, rival string
+	for _, row := range []struct {
+		name  string
+		order int
+		id    *string
+	}{
+		{"  Padded  ", 3, &padded}, {"   ", 4, &blank}, {"Rival", 5, &rival},
+	} {
+		if err = pool.QueryRow(ctx, `INSERT INTO people(session_id,name,sort_order) VALUES($1,$2,$3) RETURNING id::text`, bills[0], row.name, row.order).Scan(row.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh := call("GET", "/api/tabs/"+secondTab.ID, ownerToken, nil, 200)
+	if err = json.Unmarshal(refresh.Body.Bytes(), &secondTab); err != nil {
+		t.Fatal(err)
+	}
+	before := secondTab
+	sourceRecords := func() string {
+		t.Helper()
+		var records string
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id), '[]'::jsonb)::text FROM people p WHERE p.session_id=ANY($1::uuid[])`, bills[:2]).Scan(&records); err != nil {
+			t.Fatal(err)
+		}
+		return records
+	}
+	originalRecords := sourceRecords()
+	call("POST", resolve, ownerToken, map[string]any{"revision": before.Revision, "personId": blank}, 400)
+	type resolveResult struct {
+		person string
+		rec    *httptest.ResponseRecorder
+	}
+	start := make(chan struct{})
+	results := make(chan resolveResult, 2)
+	for _, person := range []string{padded, rival} {
+		go func(person string) {
+			body, _ := json.Marshal(map[string]any{"revision": before.Revision, "personId": person})
+			req := httptest.NewRequest("POST", resolve, bytes.NewReader(body))
+			req.Header.Set("X-Session", ownerToken)
+			req.Header.Set("X-Requested-With", "test")
+			<-start
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			results <- resolveResult{person, rec}
+		}(person)
+	}
+	close(start)
+	winner := ""
+	for i := 0; i < 2; i++ {
+		result := <-results
+		switch result.rec.Code {
+		case 200:
+			if winner != "" {
+				t.Fatal("both resolutions succeeded")
+			}
+			winner = result.person
+		case 409:
+		default:
+			t.Fatalf("concurrent resolution: %d %s", result.rec.Code, result.rec.Body.String())
+		}
+	}
+	if winner == "" {
+		t.Fatal("no concurrent resolution succeeded")
+	}
+	refresh = call("GET", "/api/tabs/"+secondTab.ID, ownerToken, nil, 200)
+	secondTab = tabDetail{}
+	if err = json.Unmarshal(refresh.Body.Bytes(), &secondTab); err != nil {
+		t.Fatal(err)
+	}
+	if len(secondTab.People) != len(before.People)+1 {
+		t.Fatalf("orphan or missing canonical: before=%+v after=%+v", before.People, secondTab.People)
+	}
+	for i, p := range before.People {
+		if secondTab.People[i].ID != p.ID {
+			t.Fatalf("canonical changed: %+v", secondTab.People)
+		}
+	}
+	newID := secondTab.People[len(before.People)].ID
+	for i, old := range before.BillPeople {
+		current := secondTab.BillPeople[i]
+		if current.ID != old.ID || current.BillID != old.BillID || current.Name != old.Name || current.Owed != old.Owed {
+			t.Fatalf("source changed: before=%+v after=%+v", old, current)
+		}
+		if old.ID == winner {
+			if old.TabPersonID != nil || current.TabPersonID == nil || *current.TabPersonID != newID {
+				t.Fatalf("winner mapping: %+v", current)
+			}
+		} else if (old.TabPersonID == nil) != (current.TabPersonID == nil) || (old.TabPersonID != nil && *old.TabPersonID != *current.TabPersonID) {
+			t.Fatalf("other mapping changed: before=%+v after=%+v", old, current)
+		}
+	}
+	if sourceRecords() != originalRecords {
+		t.Fatal("source database records changed")
+	}
+	if len(secondTab.BillPeople) != len(before.BillPeople) {
+		t.Fatal("source roster changed")
+	}
+	if winner == padded && secondTab.People[len(before.People)].Name != "Padded" {
+		t.Fatalf("default name not trimmed: %+v", secondTab.People)
+	}
+	// Ensure padded defaults are tested regardless of which request won the race.
+	if winner != padded {
+		resolved = call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": padded}, 200)
+		if err = json.Unmarshal(resolved.Body.Bytes(), &secondTab); err != nil {
+			t.Fatal(err)
+		}
+		if secondTab.People[len(secondTab.People)-1].Name != "Padded" {
+			t.Fatalf("default name not trimmed: %+v", secondTab.People)
+		}
+	}
+	// Remove the added sources to leave the rest of this test unchanged.
+	if _, err = pool.Exec(ctx, `DELETE FROM people WHERE id=ANY($1::uuid[])`, []string{padded, blank, rival}); err != nil {
+		t.Fatal(err)
+	}
 	call("DELETE", "/api/tabs/"+secondTab.ID, ownerToken, nil, 204)
 	oldRev := d.Revision
 	var added string
@@ -240,6 +354,9 @@ func TestTabsAPI(t *testing.T) {
 	if d.Totals.PendingPeople != 1 {
 		t.Fatalf("pending: %+v", d.Totals)
 	}
+	call("POST", path+"/share", otherToken, nil, 404)
+	call("POST", path+"/share/rotate", otherToken, nil, 404)
+	call("DELETE", path+"/share", otherToken, nil, 404)
 	share := call("POST", path+"/share", ownerToken, nil, 200)
 	var link struct {
 		Token string `json:"viewToken"`
@@ -270,6 +387,9 @@ func TestTabsAPI(t *testing.T) {
 	if !strings.Contains(pub.Body.String(), `"pending":true`) {
 		t.Fatal("missing pending row")
 	}
+	call("POST", path+"/share/rotate", otherToken, nil, 404)
+	call("DELETE", path+"/share", otherToken, nil, 404)
+	call("GET", "/api/tab-view/"+link.Token, "", nil, 200)
 	rotated := call("POST", path+"/share/rotate", ownerToken, nil, 200)
 	var next struct {
 		Token string `json:"viewToken"`
@@ -284,6 +404,10 @@ func TestTabsAPI(t *testing.T) {
 	patched = call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "notes": "Still saved"}, 200)
 	if err = json.Unmarshal(patched.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
+	}
+	call("GET", "/api/tab-view/"+next.Token, "", nil, 404)
+	if d.ShareExists || d.ShareURL != nil {
+		t.Fatal("metadata save reactivated sharing")
 	}
 	// Deleting a source person cascades its mapping and invalidates the editor.
 	if _, err = pool.Exec(ctx, `DELETE FROM people WHERE id=$1`, people[1]); err != nil {
