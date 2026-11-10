@@ -1,0 +1,63 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e10]
+    - link "History" [ref=e11]
+    - button "Profile" [ref=e12]
+  - button "← Edit split" [ref=e2]
+  - status
+    - heading "Incomplete split — provisional amounts" [level=2, ref=e13]
+    - paragraph
+      - StaticText "1 item is still unassigned."
+    - paragraph
+      - StaticText "Unallocated: $14.67"
+    - paragraph
+      - StaticText "Finish editing before sharing. Review does not send or collect payments."
+  - LabelText
+    - StaticText "Bill name · tap to edit"
+  - textbox "Bill name · tap to edit" [ref=e3]: Friday dinner — fixed
+    - StaticText "Friday dinner — fixed"
+  - StaticText "Subtotal"
+  - StaticText "$36.00"
+  - StaticText "Taxes & tip"
+  - StaticText "$8.00"
+  - StaticText "Total paid"
+  - StaticText "$44.00"
+  - paragraph
+    - StaticText "Tax, tip and discounts are split in proportion to each person's items. Remainder cents go to the largest fractional shares, so equal shares can differ by a cent. These are cost allocations, not payments. Add payment instructions in Notes if needed."
+  - LabelText
+    - StaticText "Notes"
+  - textbox "Notes" [ref=e4]: Synthetic UX test. Cost allocations only; no payment has been sent.
+    - StaticText "Synthetic UX test. Cost allocations only; no payment has been sent."
+  - StaticText "Visible to anyone with the share link."
+  - StaticText "67"
+  - StaticText "/"
+  - StaticText "500"
+  - button "Finish editing" [ref=e5]
+  - button "A Alex $13.45" [expanded=true, ref=e6]
+    - StaticText "A"
+    - StaticText "Alex"
+    - StaticText "$13.45"
+  - StaticText "1/2 = 50%"
+  - StaticText "Noodles"
+  - StaticText "$9.00"
+  - StaticText "1/3 ≈ 33.3%"
+  - StaticText "Dumplings"
+  - StaticText "$2.00"
+  - StaticText "Tax/tip & rounding"
+  - StaticText "$2.45"
+  - StaticText "Total"
+  - StaticText "$13.45"
+  - button "B Blair $13.44" [expanded=false, ref=e7]
+    - StaticText "B"
+    - StaticText "Blair"
+    - StaticText "$13.44"
+  - button "C Casey $2.44" [expanded=false, ref=e8]
+    - StaticText "C"
+    - StaticText "Casey"
+    - StaticText "$2.44"
+  - button "Revoke existing share link" [ref=e9]
+  - paragraph
+    - StaticText "Sharing is unavailable until this split is complete."
+  - generic
+    - button "Edit split" [ref=e14]
+    - button "Share link" [disabled, ref=e15]

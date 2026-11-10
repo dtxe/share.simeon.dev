@@ -143,4 +143,11 @@ Completed results:
 
 The reports are preserved verbatim; the synthesis qualifies untested claims
 such as anonymous loss of access and incomplete public sharing. No fixes were
-implemented.
+implemented during that initial review.
+
+## Remediation follow-up
+
+- [Fix plan](fix-plan.md)
+- [Implemented changes, fresh browser evidence and re-review](after/README.md)
+
+The original packet above is historical evidence, not the post-fix interface.

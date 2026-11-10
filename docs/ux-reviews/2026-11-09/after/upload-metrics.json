@@ -1,0 +1,20 @@
+[
+  {
+    "height": 40,
+    "label": "Profile",
+    "tag": "BUTTON",
+    "width": 40
+  },
+  {
+    "height": 64,
+    "label": "View receipt photo",
+    "tag": "BUTTON",
+    "width": 64
+  },
+  {
+    "height": 44,
+    "label": "Re-upload photo",
+    "tag": "BUTTON",
+    "width": 148
+  }
+]

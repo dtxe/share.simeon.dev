@@ -1,0 +1,72 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e3]
+    - link "History" [ref=e4]
+    - button "Profile" [ref=e5]
+  - heading "The bill" [level=1, ref=e2]
+  - paragraph
+    - StaticText "Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments."
+  - generic
+    - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e6]
+      - StaticText "Receipt & items"
+      - StaticText "3 items, $36.00 subtotal"
+  - generic
+    - button "Who's in 3 people" [expanded=false, ref=e7]
+      - StaticText "Who's in"
+      - StaticText "3 people"
+  - generic
+    - button "Total paid $44.00 (+22.2%) incl. tax and tip" [expanded=false, ref=e8]
+      - StaticText "Total paid"
+      - StaticText "$44.00 (+22.2%) incl. tax and tip"
+  - generic
+    - button "Divvy up" [expanded=true, ref=e9]
+      - StaticText "Divvy up"
+    - group "Options"
+      - button "By item (2 unassigned)" [ref=e11]
+      - button "By person" [ref=e12]
+    - paragraph
+      - StaticText "Same split, two views. Shares are relative, not quantities: 1 each splits equally; 2 and 1 split ⅔ and ⅓."
+    - paragraph
+      - StaticText "Item amounts exclude tax/tip. Person totals include the entered total's adjustment."
+    - list
+      - listitem [level=1]
+        - button "Noodles A B $18.00" [expanded=true, ref=e13]
+          - StaticText "Noodles"
+          - StaticText "A"
+          - StaticText "B"
+          - StaticText "$18.00"
+        - StaticText "A"
+        - StaticText "Alex"
+        - StaticText "1/2 shares · $9.00"
+        - button "Decrease Alex's shares of Noodles" [ref=e14]
+        - StaticText "1"
+        - button "Increase Alex's shares of Noodles" [ref=e15]
+        - StaticText "B"
+        - StaticText "Blair"
+        - StaticText "1/2 shares · $9.00"
+        - button "Decrease Blair's shares of Noodles" [ref=e16]
+        - StaticText "1"
+        - button "Increase Blair's shares of Noodles" [ref=e17]
+        - StaticText "C"
+        - StaticText "Casey"
+        - StaticText "0/2 shares · $0.00"
+        - button "Decrease Casey's shares of Noodles" [disabled, ref=e18]
+        - StaticText "0"
+        - button "Increase Casey's shares of Noodles" [ref=e19]
+        - button "Split this item equally among all 3 people" [ref=e20]
+          - StaticText "Split this item equally among all 3 people"
+      - listitem [level=1]
+        - button "Salad unassigned $12.00" [expanded=false, ref=e21]
+          - StaticText "Salad"
+          - StaticText "unassigned"
+          - StaticText "$12.00"
+      - listitem [level=1]
+        - button "Dumplings unassigned $6.00" [expanded=false, ref=e22]
+          - StaticText "Dumplings"
+          - StaticText "unassigned"
+          - StaticText "$6.00"
+  - paragraph
+    - StaticText "You can preview an incomplete split, but must assign every item before sharing."
+  - generic
+    - StaticText "1 of 3 assigned"
+    - button "Preview incomplete split →" [ref=e10]

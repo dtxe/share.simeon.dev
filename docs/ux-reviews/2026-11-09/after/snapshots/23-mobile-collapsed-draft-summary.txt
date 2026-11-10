@@ -1,0 +1,25 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e3]
+    - link "History" [ref=e4]
+    - button "Profile" [ref=e5]
+  - heading "The bill" [level=1, ref=e2]
+  - paragraph
+    - StaticText "Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments."
+  - generic
+    - button "Receipt & items Item not added yet" [expanded=false, ref=e6]
+      - StaticText "Receipt & items"
+      - StaticText "Item not added yet"
+  - generic
+    - button "Who's in" [expanded=false, ref=e7]
+      - StaticText "Who's in"
+  - generic
+    - button "Total paid" [expanded=false, ref=e8]
+      - StaticText "Total paid"
+  - button "Divvy up" [expanded=false, ref=e9]
+    - StaticText "Divvy up"
+  - paragraph
+    - StaticText "Add the pending item before reviewing."
+  - generic
+    - StaticText "$0.00"
+    - button "Review split →" [disabled, ref=e10]

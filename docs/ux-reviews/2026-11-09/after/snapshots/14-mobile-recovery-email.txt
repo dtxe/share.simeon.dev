@@ -1,0 +1,57 @@
+- generic
+  - banner
+    - link "Share" [ref=e5]
+    - link "History" [ref=e6]
+    - button "Profile" [ref=e7]
+  - heading "Your bills" [level=1, ref=e1]
+  - button "Add an email to keep your bills across devices." [ref=e2]
+  - list
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $6.00 Subtotal" [ref=e14]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$6.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $0.00 Subtotal" [ref=e15]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$0.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Friday dinner — fixed 11/10/2026 $44.00 Total paid" [ref=e16]
+        - StaticText "Friday dinner — fixed"
+        - StaticText "11/10/2026"
+        - StaticText "$44.00"
+        - StaticText "Total paid"
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $0.00 Subtotal" [ref=e17]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$0.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Friday dinner — example 11/10/2026 $44.00 Total paid" [ref=e18]
+        - StaticText "Friday dinner — example"
+        - StaticText "11/10/2026"
+        - StaticText "$44.00"
+        - StaticText "Total paid"
+  - dialog "Your account"
+    - heading "Your account" [level=2, ref=e3]
+    - paragraph
+      - StaticText "Add an email to recover your bills on another device. No sign-up is required to split a bill."
+    - StaticText "Email — "
+    - StaticText "not linked"
+    - heading "Appearance" [level=3, ref=e4]
+    - group "Appearance"
+      - button "System" [ref=e8]
+      - button "Light" [ref=e9]
+      - button "Dark" [ref=e10]
+    - form
+      - paragraph
+        - StaticText "We'll email a verification code to link your bills for recovery and cross-device access."
+      - LabelText
+        - StaticText "Email address"
+      - textbox "Email address" [required, ref=e11]
+      - button "Send code" [ref=e12]
+      - button "Cancel" [ref=e13]

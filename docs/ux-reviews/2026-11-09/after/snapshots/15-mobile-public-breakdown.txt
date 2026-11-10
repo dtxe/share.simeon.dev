@@ -1,0 +1,29 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - heading "Friday dinner — fixed" [level=1, ref=e5]
+  - StaticText "Subtotal"
+  - StaticText "$36.00"
+  - StaticText "Taxes & tip"
+  - StaticText "$8.00"
+  - StaticText "Total paid"
+  - StaticText "$44.00"
+  - paragraph
+    - StaticText "Tax, tip and discounts are split in proportion to each person's items. Remainder cents go to the largest fractional shares, so equal shares can differ by a cent. These are cost allocations, not payments. Add payment instructions in Notes if needed."
+  - generic
+    - heading "Notes" [level=2, ref=e6]
+    - paragraph
+      - StaticText "Synthetic UX test. Cost allocations only; no payment has been sent."
+  - button "A Alex $13.45" [expanded=false, ref=e2]
+    - StaticText "A"
+    - StaticText "Alex"
+    - StaticText "$13.45"
+  - button "B Blair $13.44" [expanded=false, ref=e3]
+    - StaticText "B"
+    - StaticText "Blair"
+    - StaticText "$13.44"
+  - button "C Casey $17.11" [expanded=false, ref=e4]
+    - StaticText "C"
+    - StaticText "Casey"
+    - StaticText "$17.11"
+  - contentinfo
+    - link "Split your own receipt at share.simeon.dev" [ref=e7]
