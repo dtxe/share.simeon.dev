@@ -110,6 +110,8 @@ remains below the fold. Start with **01, 04, 05, 06, 08, 10, 11, 13, 14, 15,
 | 27 | [Desktop person view](screenshots/27-desktop-person-assignment.png) | Assignment controls and preview amounts |
 
 Additional evidence:
+- [Synthetic receipt input](synthetic-receipt.png): generated test-only upload
+  used for the deliberately induced failure states.
 - `browser-metrics.json`: browser/viewport metadata and sampled link/button boxes
   from the light extraction-failure screen.
 - `assignment-targets.json`: measured labeled controls from person assignment.
@@ -130,4 +132,15 @@ privacy, mobile ergonomics, and obvious accessibility/labeling concerns. Cite
 screenshots and interaction evidence, distinguish observations from hypotheses,
 and propose concrete changes without implementing them. This is expert heuristic
 review, not representative-user research, WCAG certification, or a production E2E
-release gate. Reports and a cross-review synthesis will be added after completion.
+release gate.
+
+Completed results:
+- [Cross-review synthesis and priorities](synthesis.md)
+- [Opus report](reviews/opus.md) — visual review plus supporting evidence
+- [Sol report](reviews/sol.md) — visual review plus supporting evidence
+- [GLM Latest report](reviews/glm-latest.md) — **text-only**: PNG reads failed in
+  that reviewer session, so it used snapshots, notes, measurements and code.
+
+The reports are preserved verbatim; the synthesis qualifies untested claims
+such as anonymous loss of access and incomplete public sharing. No fixes were
+implemented.
