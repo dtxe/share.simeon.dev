@@ -75,6 +75,7 @@ func NewRouter(s *Server) http.Handler {
 		api.Get("/tabs/{id}", s.handleTabGet)
 		api.Patch("/tabs/{id}", s.handleTabPatch)
 		api.Put("/tabs/{id}/people", s.handleTabPeople)
+		api.Post("/tabs/{id}/people/resolve", s.handleTabPersonResolve)
 		api.Delete("/tabs/{id}", s.handleTabDelete)
 		api.Post("/tabs/{id}/share", s.handleTabShare)
 		api.Post("/tabs/{id}/share/rotate", s.handleTabShare)

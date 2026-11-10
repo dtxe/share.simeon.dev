@@ -533,7 +533,7 @@ func (s *Server) handleTabShare(w http.ResponseWriter, r *http.Request) {
 	var token *string
 	err = tx.QueryRow(ctx, `SELECT share_token FROM tabs WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`, id, owner).Scan(&token)
 	if err == nil && r.Method == http.MethodDelete {
-		_, err = tx.Exec(ctx, `UPDATE tabs SET share_token=NULL,view_token_hash=NULL,version=version+1,updated_at=now() WHERE id=$1 AND (share_token IS NOT NULL OR view_token_hash IS NOT NULL)`, id)
+		_, err = tx.Exec(ctx, `UPDATE tabs SET share_token=NULL,view_token_hash=NULL WHERE id=$1 AND (share_token IS NOT NULL OR view_token_hash IS NOT NULL)`, id)
 	} else if err == nil && (token == nil || strings.HasSuffix(r.URL.Path, "/rotate")) {
 		buf := make([]byte, 16)
 		_, err = rand.Read(buf)
@@ -541,7 +541,7 @@ func (s *Server) handleTabShare(w http.ResponseWriter, r *http.Request) {
 			t := "tv_" + base64.RawURLEncoding.EncodeToString(buf)
 			token = &t
 			hash := sha256.Sum256([]byte(t))
-			_, err = tx.Exec(ctx, `UPDATE tabs SET share_token=$2,view_token_hash=$3,version=version+1,updated_at=now() WHERE id=$1`, id, t, hash[:])
+			_, err = tx.Exec(ctx, `UPDATE tabs SET share_token=$2,view_token_hash=$3 WHERE id=$1`, id, t, hash[:])
 		}
 	}
 	if err == nil {

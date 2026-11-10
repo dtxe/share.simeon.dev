@@ -57,11 +57,9 @@ func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
 	}
 	bills := []map[string]any{}
 	keys := map[string]string{}
-	titles := map[string]string{}
 	for i, b := range d.Bills {
 		k := fmt.Sprintf("b%d", i+1)
 		keys[b.ID] = k
-		titles[b.ID] = b.Title
 		bills = append(bills, map[string]any{"key": k, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing})
 	}
 	people := []map[string]any{}
@@ -79,7 +77,7 @@ func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
 		if p.TabPersonID != nil {
 			continue
 		}
-		people = append(people, map[string]any{"key": fmt.Sprintf("p%d", len(people)+1), "name": p.Name + " (" + titles[p.BillID] + ")", "owedCents": p.Owed, "pending": true, "contributions": []map[string]any{{"billKey": keys[p.BillID], "owedCents": p.Owed}}})
+		people = append(people, map[string]any{"key": fmt.Sprintf("p%d", len(people)+1), "name": p.Name, "owedCents": p.Owed, "pending": true, "contributions": []map[string]any{{"billKey": keys[p.BillID], "owedCents": p.Owed}}})
 	}
 	writeJSON(w, 200, map[string]any{"title": d.Title, "notes": d.Notes, "bills": bills, "people": people, "totals": d.Totals})
 }

@@ -180,6 +180,52 @@ func TestTabsAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("PUT", "/api/tabs/"+secondTab.ID+"/people", ownerToken, map[string]any{"revision": secondTab.Revision, "people": []any{map[string]any{"id": mappedID, "name": "wrong tab", "personIds": people[:]}}}, 409)
+	resolve := "/api/tabs/" + secondTab.ID + "/people/resolve"
+	call("POST", resolve, otherToken, map[string]any{"revision": secondTab.Revision, "personId": people[0]}, 404)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0], "tabPersonId": mappedID}, 404)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0], "name": " ", "extra": true}, 400)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0], "name": nil}, 400)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": uuid.NewString()}, 404)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": "bad"}, 400)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0], "name": strings.Repeat("界", 51)}, 400)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0], "name": "bad\x00name"}, 400)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0], "name": strings.Repeat("a", 1<<20)}, 400)
+	csrfReq := httptest.NewRequest("POST", resolve, strings.NewReader(`{"revision":"x","personId":"`+people[0]+`"}`))
+	csrfReq.Header.Set("X-Session", ownerToken)
+	csrfRec := httptest.NewRecorder()
+	router.ServeHTTP(csrfRec, csrfReq)
+	if csrfRec.Code != 403 {
+		t.Fatalf("resolve CSRF: %d", csrfRec.Code)
+	}
+
+	initialRevision := secondTab.Revision
+	resolved := call("POST", resolve, ownerToken, map[string]any{"revision": initialRevision, "personId": strings.ToUpper(people[0])}, 200)
+	if resolved.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("resolve cache policy")
+	}
+	if err = json.Unmarshal(resolved.Body.Bytes(), &secondTab); err != nil {
+		t.Fatal(err)
+	}
+	if len(secondTab.People) != 1 || secondTab.People[0].Name != "Renamed" || secondTab.Totals.PendingPeople != 2 || secondTab.Revision == initialRevision {
+		t.Fatalf("single resolution: %+v", secondTab)
+	}
+	call("POST", resolve, ownerToken, map[string]any{"revision": initialRevision, "personId": people[1]}, 409)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[0]}, 409)
+	call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[1], "tabPersonId": secondTab.People[0].ID, "name": "No"}, 400)
+	resolved = call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[1], "tabPersonId": strings.ToUpper(secondTab.People[0].ID)}, 200)
+	if err = json.Unmarshal(resolved.Body.Bytes(), &secondTab); err != nil {
+		t.Fatal(err)
+	}
+	if len(secondTab.People) != 1 || secondTab.Totals.PendingPeople != 1 {
+		t.Fatalf("link resolution: %+v", secondTab)
+	}
+	resolved = call("POST", resolve, ownerToken, map[string]any{"revision": secondTab.Revision, "personId": people[2], "name": "  Separate  "}, 200)
+	if err = json.Unmarshal(resolved.Body.Bytes(), &secondTab); err != nil {
+		t.Fatal(err)
+	}
+	if len(secondTab.People) != 2 || secondTab.People[1].Name != "Separate" || secondTab.Totals.PendingPeople != 0 {
+		t.Fatalf("named resolution: %+v", secondTab)
+	}
 	call("DELETE", "/api/tabs/"+secondTab.ID, ownerToken, nil, 204)
 	oldRev := d.Revision
 	var added string
@@ -201,6 +247,10 @@ func TestTabsAPI(t *testing.T) {
 	if err = json.Unmarshal(share.Body.Bytes(), &link); err != nil {
 		t.Fatal(err)
 	}
+	patched := call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "title": "Draft saved", "notes": "Notes saved"}, 200)
+	if err = json.Unmarshal(patched.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
 	same := call("POST", path+"/share", ownerToken, nil, 200)
 	if !strings.Contains(same.Body.String(), link.Token) {
 		t.Fatal("share not idempotent")
@@ -213,6 +263,9 @@ func TestTabsAPI(t *testing.T) {
 		if strings.Contains(pub.Body.String(), secret) {
 			t.Fatalf("public leak %q: %s", secret, pub.Body.String())
 		}
+	}
+	if !strings.Contains(pub.Body.String(), `"name":"New"`) || strings.Contains(pub.Body.String(), `New (Bill`) {
+		t.Fatalf("public pending name: %s", pub.Body.String())
 	}
 	if !strings.Contains(pub.Body.String(), `"pending":true`) {
 		t.Fatal("missing pending row")
@@ -228,6 +281,10 @@ func TestTabsAPI(t *testing.T) {
 	call("GET", "/api/tab-view/"+link.Token, "", nil, 404)
 	call("DELETE", path+"/share", ownerToken, nil, 204)
 	call("GET", "/api/tab-view/"+next.Token, "", nil, 404)
+	patched = call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "notes": "Still saved"}, 200)
+	if err = json.Unmarshal(patched.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
 	// Deleting a source person cascades its mapping and invalidates the editor.
 	if _, err = pool.Exec(ctx, `DELETE FROM people WHERE id=$1`, people[1]); err != nil {
 		t.Fatal(err)
@@ -241,7 +298,7 @@ func TestTabsAPI(t *testing.T) {
 	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Bills) != 0 || len(d.BillPeople) != 0 {
+	if len(d.Bills) != 0 || len(d.BillPeople) != 0 || d.Totals.Complete {
 		t.Fatal("empty membership not saved")
 	}
 	rec = call("PATCH", path, ownerToken, map[string]any{"revision": d.Revision, "billIds": []string{bills[0]}}, 200)
@@ -272,7 +329,7 @@ func TestTabsAPI(t *testing.T) {
 	if err = json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Bills) != 0 || len(d.BillPeople) != 0 {
+	if len(d.Bills) != 0 || len(d.BillPeople) != 0 || d.Totals.Complete {
 		t.Fatal("source bill deletion did not leave an empty saved tab")
 	}
 	call("DELETE", path, ownerToken, nil, 204)
