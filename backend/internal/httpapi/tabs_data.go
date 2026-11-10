@@ -282,7 +282,7 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 	if d.Totals.Gap > maxSafeCents || d.Totals.Gap < -maxSafeCents {
 		return nil, errTabInvalid
 	}
-	d.Totals.Complete = d.Totals.Missing == 0 && d.Totals.Unassigned == 0 && d.Totals.PendingPeople == 0 && d.Totals.Gap == 0
+	d.Totals.Complete = len(d.Bills) > 0 && d.Totals.Missing == 0 && d.Totals.Unassigned == 0 && d.Totals.PendingPeople == 0 && d.Totals.Gap == 0
 	raw, _ := json.Marshal(rev)
 	hash := sha256.Sum256(raw)
 	d.Revision = hex.EncodeToString(hash[:])
