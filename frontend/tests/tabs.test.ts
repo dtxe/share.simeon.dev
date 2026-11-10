@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initialGroups, movePerson, rosterDisposition } from '../src/screens/tabs/tabLogic.ts'
+import { initialGroups, movePerson, rosterDisposition, sameNameConfirmedGroups } from '../src/screens/tabs/tabLogic.ts'
 import { guardUnsavedHistory } from '../src/hooks/unsavedHistory.ts'
 import type { TabDetail } from '../src/lib/api.ts'
 
@@ -15,19 +15,31 @@ const fixture = {
   suggestedPeople: [{ name: 'Sam', personIds: ['b', 'c'] }],
 } as TabDetail
 
-test('suggestions stay separate from confirmed mappings and fallback pending people', () => {
+test('pending proposals appear first without changing confirmed mappings', () => {
   const groups = initialGroups(fixture)
   assert.deepEqual(groups.map(group => [group.origin, group.personIds]), [
-    ['confirmed', ['a']], ['suggested', ['b', 'c']], ['pending', ['d']],
+    ['suggested', ['b', 'c']], ['pending', ['d']], ['confirmed', ['a']],
   ])
-  const merged = movePerson(groups, 'b', 'Sam', 0)
-  assert.deepEqual(merged[0].personIds, ['a', 'b'])
-  assert.equal(merged[1].origin, 'pending')
-  assert.deepEqual(groups[1].personIds, ['b', 'c'])
-  assert.equal(movePerson(merged, 'b', 'Sam', 'separate').at(-1)?.origin, 'separate')
+  assert.deepEqual(sameNameConfirmedGroups(groups, ' sam '), [2])
+  assert.deepEqual(sameNameConfirmedGroups(groups, 'Other'), [])
+  const merged = movePerson(groups, 'b', 'Sam', 2)
+  assert.deepEqual(merged[2].personIds, ['a', 'b'])
+  assert.equal(merged[0].origin, 'pending')
+  assert.deepEqual(groups[0].personIds, ['b', 'c'])
 })
 
+test('separating an appearance inserts the new person beside its source', () => {
+  const groups = initialGroups(fixture)
+  const separated = movePerson(groups, 'b', 'Sam', 'separate')
+  assert.deepEqual(separated.map(group => [group.origin, group.name, group.personIds]), [
+    ['pending', 'Sam', ['c']], ['separate', 'Sam', ['b']],
+    ['pending', 'Other', ['d']], ['confirmed', 'Sam', ['a']],
+  ])
+})
 
+test('same-name candidates include existing canonical people without appearances', () => {
+  assert.deepEqual(sameNameConfirmedGroups([{ origin: 'confirmed', id: 'x', name: 'Alex', personIds: [] }], 'alex'), [0])
+})
 
 test('indexed history preserves forward entries and restores multi-step traversals', () => {
   type Entry = { url: string; state: unknown }
