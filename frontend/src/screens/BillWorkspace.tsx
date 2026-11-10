@@ -229,11 +229,14 @@ export default function BillWorkspace() {
     if (routeId) invalidate(routeId)
   }
 
-  const saveTotalPaid = async (cents: number) => {
-    const id = await ensure()
-    await api.updateSession(id, { totalPaidCents: cents })
-    invalidate(id)
-  }
+  const totalPaidMutation = useMutation({
+    mutationFn: async (cents: number) => {
+      const id = await ensure()
+      await api.updateSession(id, { totalPaidCents: cents })
+      invalidate(id)
+    },
+  })
+  const saveTotalPaid = totalPaidMutation.mutateAsync
 
   const upsertPortion = useMutation({
     mutationFn: async (vars: { dishId: string; personId: string; shares: number }) => {

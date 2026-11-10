@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatCents } from '../lib/split'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
+import { parseTotalCents } from '../lib/parseTotal'
 
 export function TotalPaidSection({
   subtotalCents,
@@ -16,19 +17,34 @@ export function TotalPaidSection({
 }) {
   const [value, setValue] = useState(() => (totalPaidCents != null ? (totalPaidCents / 100).toFixed(2) : ''))
   const userEdited = useRef(false)
+  const lastSaved = useRef(totalPaidCents)
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   useEffect(() => {
     if (!userEdited.current) {
       setValue(totalPaidCents != null ? (totalPaidCents / 100).toFixed(2) : '')
     }
+    lastSaved.current = totalPaidCents
   }, [totalPaidCents])
 
-  const parsed = value.trim() === '' ? null : Math.round(parseFloat(value || '0') * 100) || 0
+  const parsed = parseTotalCents(value)
+  const invalid = value.trim() !== '' && parsed === null
   const delta = parsed != null ? parsed - subtotalCents : 0
   const pct = subtotalCents > 0 ? (delta / subtotalCents) * 100 : 0
 
+  async function persist(cents: number) {
+    if (savingRef.current || cents === lastSaved.current) return
+    savingRef.current = true
+    setSaving(true)
+    setSaveError('')
+    try { await onSave(cents); lastSaved.current = cents }
+    catch { setSaveError('Could not save the total. Your entry is still here. Try again before leaving.') }
+    finally { savingRef.current = false; setSaving(false) }
+  }
   function commit() {
-    if (parsed != null) void onSave(parsed)
+    if (parsed != null) void persist(parsed)
   }
 
   return (
@@ -38,6 +54,9 @@ export function TotalPaidSection({
         <input
           inputMode="decimal"
           aria-label="Bill total paid"
+          aria-invalid={invalid}
+          aria-describedby={invalid ? 'bill-total-error' : undefined}
+          disabled={saving}
           value={value}
           onChange={(e) => {
             userEdited.current = true
@@ -55,20 +74,24 @@ export function TotalPaidSection({
           {fromReceipt && !userEdited.current && <Badge>From receipt</Badge>}
         </div>
       )}
-      {parsed == null && (
+      {invalid && <p id="bill-total-error" role="alert" className="text-sm text-warning">Enter a non-negative amount with up to two decimal places.</p>}
+      {value.trim() === '' && (
         <Button
           size="sm"
           variant="ghost"
           className="self-start"
+          disabled={saving}
           onClick={() => {
             userEdited.current = true
             setValue((subtotalCents / 100).toFixed(2))
-            void onSave(subtotalCents)
+            void persist(subtotalCents)
           }}
         >
           Use subtotal
         </Button>
       )}
+      {saving && <Badge>Saving total</Badge>}
+      {saveError && <div role="alert" className="space-y-2 text-sm text-warning"><p>{saveError}</p><Button variant="secondary" disabled={parsed === null || saving} onClick={commit}>Try saving again</Button></div>}
     </div>
   )
 }
