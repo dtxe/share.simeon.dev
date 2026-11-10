@@ -1,0 +1,26 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - generic
+    - button "Receipt & items" [expanded=true, ref=e5]
+      - StaticText "Receipt & items"
+    - button "Scan receipt — photo or upload" [ref=e6]
+    - paragraph
+      - StaticText "Receipt processing is temporarily unavailable. Please try again."
+    - textbox "+ Add item" [ref=e7]
+    - textbox "0.00" [ref=e8]
+    - StaticText "Subtotal"
+    - StaticText "$0.00"
+  - button "Who's in" [expanded=false, ref=e9]
+    - StaticText "Who's in"
+  - button "Total paid" [expanded=false, ref=e10]
+    - StaticText "Total paid"
+  - button "Divvy up" [expanded=false, ref=e11]
+    - StaticText "Divvy up"
+  - generic
+    - StaticText "$0.00"
+    - button "Settle up →" [disabled, ref=e12]

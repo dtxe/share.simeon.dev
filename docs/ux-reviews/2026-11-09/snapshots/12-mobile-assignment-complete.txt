@@ -1,0 +1,71 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e5]
+    - StaticText "Receipt & items"
+    - StaticText "3 items, $36.00 subtotal"
+  - button "Who's in 3 people" [expanded=false, ref=e6]
+    - StaticText "Who's in"
+    - StaticText "3 people"
+  - button "Total paid $44.00 (+22.2%) incl. tax and tip" [expanded=false, ref=e7]
+    - StaticText "Total paid"
+    - StaticText "$44.00 (+22.2%) incl. tax and tip"
+  - generic
+    - button "Divvy up" [expanded=true, ref=e8]
+      - StaticText "Divvy up"
+    - group "Options"
+      - button "By item" [ref=e10]
+      - button "By person" [ref=e11]
+    - paragraph
+      - StaticText "Same split, two views — use whichever is faster."
+    - list
+      - listitem [level=1]
+        - button "Noodles A B $18.00" [ref=e12]
+          - StaticText "Noodles"
+          - StaticText "A"
+          - StaticText "B"
+          - StaticText "$18.00"
+      - listitem [level=1]
+        - button "Salad C $12.00" [ref=e13]
+          - StaticText "Salad"
+          - StaticText "C"
+          - StaticText "$12.00"
+      - listitem [level=1]
+        - button "Dumplings A B C $6.00" [ref=e14]
+          - StaticText "Dumplings"
+          - StaticText "A"
+          - StaticText "B"
+          - StaticText "C"
+          - StaticText "$6.00"
+        - StaticText "A"
+        - StaticText "Alex"
+        - StaticText "1"
+        - StaticText "/"
+        - StaticText "3"
+        - button "Decrease" [ref=e15]
+        - StaticText "1"
+        - button "Increase" [ref=e16]
+        - StaticText "B"
+        - StaticText "Blair"
+        - StaticText "1"
+        - StaticText "/"
+        - StaticText "3"
+        - button "Decrease" [ref=e17]
+        - StaticText "1"
+        - button "Increase" [ref=e18]
+        - StaticText "C"
+        - StaticText "Casey"
+        - StaticText "1"
+        - StaticText "/"
+        - StaticText "3"
+        - button "Decrease" [ref=e19]
+        - StaticText "1"
+        - button "Increase" [ref=e20]
+        - button "Split evenly" [ref=e21]
+  - generic
+    - StaticText "3 of 3 assigned"
+    - button "Settle up →" [ref=e9]

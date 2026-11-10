@@ -1,0 +1,66 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e5]
+    - StaticText "Receipt & items"
+    - StaticText "3 items, $36.00 subtotal"
+  - button "Who's in 3 people" [expanded=false, ref=e6]
+    - StaticText "Who's in"
+    - StaticText "3 people"
+  - button "Total paid $44.00 (+22.2%) incl. tax and tip" [expanded=false, ref=e7]
+    - StaticText "Total paid"
+    - StaticText "$44.00 (+22.2%) incl. tax and tip"
+  - generic
+    - button "Divvy up" [expanded=true, ref=e8]
+      - StaticText "Divvy up"
+    - group "Options"
+      - button "By item (2 left)" [ref=e10]
+      - button "By person" [ref=e11]
+    - paragraph
+      - StaticText "Same split, two views — use whichever is faster."
+    - list
+      - listitem [level=1]
+        - button "Noodles A B $18.00" [ref=e12]
+          - StaticText "Noodles"
+          - StaticText "A"
+          - StaticText "B"
+          - StaticText "$18.00"
+        - StaticText "A"
+        - StaticText "Alex"
+        - StaticText "1"
+        - StaticText "/"
+        - StaticText "2"
+        - button "Decrease" [ref=e13]
+        - StaticText "1"
+        - button "Increase" [ref=e14]
+        - StaticText "B"
+        - StaticText "Blair"
+        - StaticText "1"
+        - StaticText "/"
+        - StaticText "2"
+        - button "Decrease" [ref=e15]
+        - StaticText "1"
+        - button "Increase" [ref=e16]
+        - StaticText "C"
+        - StaticText "Casey"
+        - button "Decrease" [disabled, ref=e17]
+        - StaticText "0"
+        - button "Increase" [ref=e18]
+        - button "Split evenly" [ref=e19]
+      - listitem [level=1]
+        - button "Salad unassigned $12.00" [ref=e20]
+          - StaticText "Salad"
+          - StaticText "unassigned"
+          - StaticText "$12.00"
+      - listitem [level=1]
+        - button "Dumplings unassigned $6.00" [ref=e21]
+          - StaticText "Dumplings"
+          - StaticText "unassigned"
+          - StaticText "$6.00"
+  - generic
+    - StaticText "1 of 3 assigned"
+    - button "Settle up →" [ref=e9]

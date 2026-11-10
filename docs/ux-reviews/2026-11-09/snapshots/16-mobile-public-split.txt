@@ -1,0 +1,27 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - heading "Friday dinner — example" [level=1, ref=e5]
+  - StaticText "Subtotal"
+  - StaticText "$36.00"
+  - StaticText "Taxes & tip"
+  - StaticText "$8.00"
+  - StaticText "Total paid"
+  - StaticText "$44.00"
+  - generic
+    - heading "Notes" [level=2, ref=e6]
+    - paragraph
+      - StaticText "Example only. Tax and tip are split in proportion to food."
+  - button "A Alex $13.45" [expanded=false, ref=e2]
+    - StaticText "A"
+    - StaticText "Alex"
+    - StaticText "$13.45"
+  - button "B Blair $13.44" [expanded=false, ref=e3]
+    - StaticText "B"
+    - StaticText "Blair"
+    - StaticText "$13.44"
+  - button "C Casey $17.11" [expanded=false, ref=e4]
+    - StaticText "C"
+    - StaticText "Casey"
+    - StaticText "$17.11"
+  - contentinfo
+    - link "Split your own receipt at share.simeon.dev" [ref=e7]

@@ -1,0 +1,24 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - button "Receipt & items 1 items, $18.00 subtotal" [expanded=false, ref=e5]
+    - StaticText "Receipt & items"
+    - StaticText "1 items, $18.00 subtotal"
+  - generic
+    - button "Who's in" [expanded=true, ref=e6]
+      - StaticText "Who's in"
+    - textbox "One name per line" [ref=e7]
+    - button "Add everyone" [ref=e8]
+  - button "Total paid" [expanded=false, ref=e9]
+    - StaticText "Total paid"
+  - button "Divvy up 1 unmatched" [expanded=false, ref=e10]
+    - StaticText "Divvy up"
+    - StaticText "1"
+    - StaticText " unmatched"
+  - generic
+    - StaticText "0 of 1 assigned"
+    - button "Settle up →" [disabled, ref=e11]

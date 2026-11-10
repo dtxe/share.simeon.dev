@@ -1,0 +1,58 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e5]
+    - StaticText "Receipt & items"
+    - StaticText "3 items, $36.00 subtotal"
+  - button "Who's in 3 people" [expanded=false, ref=e6]
+    - StaticText "Who's in"
+    - StaticText "3 people"
+  - button "Total paid $44.00 (+22.2%) incl. tax and tip" [expanded=false, ref=e7]
+    - StaticText "Total paid"
+    - StaticText "$44.00 (+22.2%) incl. tax and tip"
+  - generic
+    - button "Divvy up" [expanded=true, ref=e8]
+      - StaticText "Divvy up"
+    - group "Options"
+      - button "By item (2 left)" [ref=e10]
+      - button "By person" [ref=e11]
+    - paragraph
+      - StaticText "Same split, two views — use whichever is faster."
+    - list
+      - listitem [level=1]
+        - button "A Alex $11.00" [ref=e12]
+          - StaticText "A"
+          - StaticText "Alex"
+          - StaticText "$11.00"
+      - listitem [level=1]
+        - button "B Blair $11.00" [ref=e13]
+          - StaticText "B"
+          - StaticText "Blair"
+          - StaticText "$11.00"
+      - listitem [level=1]
+        - button "C Casey $0.00" [ref=e14]
+          - StaticText "C"
+          - StaticText "Casey"
+          - StaticText "$0.00"
+        - StaticText "Noodles"
+        - StaticText "$18.00"
+        - button "Decrease" [disabled, ref=e15]
+        - StaticText "0"
+        - button "Increase" [ref=e16]
+        - StaticText "Salad"
+        - StaticText "$12.00"
+        - button "Decrease" [disabled, ref=e17]
+        - StaticText "0"
+        - button "Increase" [ref=e18]
+        - StaticText "Dumplings"
+        - StaticText "$6.00"
+        - button "Decrease" [disabled, ref=e19]
+        - StaticText "0"
+        - button "Increase" [ref=e20]
+  - generic
+    - StaticText "1 of 3 assigned"
+    - button "Settle up →" [ref=e9]
