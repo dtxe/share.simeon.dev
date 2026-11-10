@@ -81,9 +81,10 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     setRefreshing(true)
     setRefreshError('')
     try {
-      const detail = await api.getTab(id)
+      const [detail, ownedBills] = await Promise.all([api.getTab(id), api.getMyBills()])
       if (!active()) return
       qc.setQueryData(['tabs', id], detail)
+      qc.setQueryData(['myBills'], ownedBills)
       setLatest(detail)
     } catch { if (active()) setRefreshError('Could not load the latest Tab. Your edits are still here. Try again.') }
     finally { if (active()) setRefreshing(false) }
@@ -146,11 +147,12 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     {latest && <section className={`${card} space-y-2 text-sm`} aria-label="Latest saved Tab">
       <h2 className="font-semibold">Latest saved version</h2><p>{latest.title}</p>{latest.notes && <p className="whitespace-pre-wrap">{latest.notes}</p>}<p>{latest.bills.map(bill => bill.title).join(', ') || 'No bills'}</p>
       <p>Applying your draft will replace these details and the selected bills. Your draft has not been removed.</p>
-      <Button variant="secondary" onClick={() => { setDraft({ ...draft, revision: latest.revision, original: startDraft(latest).original }); setLatest(null); save.reset() }}>Keep my draft for saving</Button>
+      {draft.billIds.some(billId => !bills.data?.some(bill => bill.id === billId)) && <p className="text-warning">A selected bill is no longer available. It will be removed from this draft; your title and note will be kept.</p>}
+      <Button variant="secondary" onClick={() => { setDraft({ ...draft, revision: latest.revision, billIds: draft.billIds.filter(billId => bills.data?.some(bill => bill.id === billId)), original: startDraft(latest).original }); setLatest(null); save.reset() }}>Keep my draft for saving</Button>
     </section>}
     <div className="fixed inset-x-0 bottom-0 z-10 mx-auto flex max-w-md gap-2 border-t border-border bg-background p-4">
       <Button variant="secondary" className="flex-1" disabled={save.isPending} onClick={cancel}>Cancel</Button>
-      <Button className="flex-1" disabled={!dirty || !draft.title.trim() || draft.billIds.length > 50 || save.isPending || !bills.data || !!latest} onClick={() => save.mutate(draft)}>{save.isPending ? 'Saving…' : 'Save changes'}</Button>
+      <Button className="flex-1" disabled={!dirty || !draft.title.trim() || draft.billIds.length > 50 || save.isPending || refreshing || !bills.data || !!latest || (save.isError && save.error instanceof ApiError && save.error.status === 409)} onClick={() => save.mutate(draft)}>{save.isPending ? 'Saving…' : 'Save changes'}</Button>
     </div>
   </main>
 

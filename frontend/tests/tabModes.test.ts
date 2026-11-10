@@ -29,13 +29,22 @@ function harness(empty = false) {
   let pending = false
   let shareCalls = 0
   let confirmCalls = 0
+  let errorStatus: number | null = null
+  let submittedDraft: any = null
+  class FakeApiError extends Error { status: number; constructor(status: number) { super('Conflict'); this.status = status } }
   const state: any[] = []
   const tab = structuredClone(fixture)
   if (empty) tab.bills = []
+  let liveBills: any[] = tab.bills.map(bill => ({ ...bill, updatedAt: '2026-11-10' }))
+  let cachedBills = liveBills
   const jsx = (type: Element['type'], props: Element['props']) => ({ type, props: props ?? {} })
   const exports: Record<string, (props: any) => Element> = {}
   const componentNames = new Proxy({}, { get: (_object, name) => name })
-  const api = { shareTab: async () => { shareCalls++; return { shareUrl: 'http://example.test/t/token', shareLinkExists: true } } }
+  const api = {
+    shareTab: async () => { shareCalls++; return { shareUrl: 'http://example.test/t/token', shareLinkExists: true } },
+    getTab: async () => ({ ...tab, title: 'Saved elsewhere', revision: 'r2', bills: tab.bills.filter(bill => liveBills.some(item => item.id === bill.id)) }),
+    getMyBills: async () => liveBills,
+  }
   const source = readFileSync(new URL('../src/screens/tabs/TabSummary.tsx', import.meta.url), 'utf8')
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText
   vm.runInNewContext(output, {
@@ -52,13 +61,13 @@ function harness(empty = false) {
       }
       if (name === 'wouter') return { Link: 'Link', useLocation: () => ['', () => {}] }
       if (name === '@tanstack/react-query') return {
-        useQuery: (options: any) => ({ data: options.queryKey[0] === 'myBills' ? tab.bills.map(bill => ({ ...bill, updatedAt: '2026-11-10' })) : tab }),
-        useQueryClient: () => ({ invalidateQueries: async () => {}, setQueryData() {} }),
-        useMutation: () => ({ isPending: mutationIndex++ === 0 && pending, isError: false, reset() {}, mutate() {} }),
+        useQuery: (options: any) => ({ data: options.queryKey[0] === 'myBills' ? cachedBills : tab }),
+        useQueryClient: () => ({ invalidateQueries: async () => {}, setQueryData(key: string[], data: any) { if (key[0] === 'myBills') cachedBills = data } }),
+        useMutation: () => { const first = mutationIndex++ === 0; return { isPending: first && pending, isError: first && errorStatus !== null, error: errorStatus === null ? null : new FakeApiError(errorStatus), reset() { errorStatus = null }, mutate(value: any) { submittedDraft = value } } },
       }
       if (name.endsWith('/useActiveOwner')) return { useActiveOwner: () => () => true }
       if (name.endsWith('/useUnsavedWarning')) return { useUnsavedWarning() {} }
-      if (name.endsWith('/api')) return { api, ApiError: class extends Error {} }
+      if (name.endsWith('/api')) return { api, ApiError: FakeApiError }
       if (name === './tabPresentation') return presentation
       if (name === './tabStyles') return { card: '', field: '', errorText: String }
       return componentNames
@@ -70,7 +79,7 @@ function harness(empty = false) {
     return (outer.type as (props: any) => Element)(outer.props)
   }
   const button = (tree: Element, label: string) => elements(tree).find(node => node.type === 'Button' && text(node.props.children) === label)
-  return { render, button, setPending: (value: boolean) => { pending = value }, shareCalls: () => shareCalls, confirmCalls: () => confirmCalls }
+  return { render, button, setPending: (value: boolean) => { pending = value }, shareCalls: () => shareCalls, confirmCalls: () => confirmCalls, conflict: () => { errorStatus = 409 }, dropSource: () => { liveBills = [] }, submitted: () => submittedDraft }
 }
 
 test('metadata editing reveals only draft actions and freezes draft controls while saving', () => {
@@ -118,4 +127,25 @@ test('an empty saved Tab shows Add bills, not zero totals or irrelevant people/s
   assert.equal(h.button(tree, 'Share Tab'), undefined)
   assert.equal(h.button(tree, 'Review people'), undefined)
   assert.ok(!elements(tree).some(node => node.type === 'TabTotalsCard'))
+})
+
+test('stale saves require review, preserve the draft and prune only unavailable source bills on explicit acceptance', async () => {
+  const h = harness()
+  h.button(h.render(), 'Edit Tab')!.props.onClick()
+  elements(h.render()).find(node => node.type === 'textarea')!.props.onChange({ target: { value: 'Keep my note' } })
+  h.conflict()
+  h.dropSource()
+  let tree = h.render()
+  assert.equal(h.button(tree, 'Save changes')!.props.disabled, true)
+  h.button(tree, 'Review latest Tab')!.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  tree = h.render()
+  assert.equal(elements(tree).find(node => node.type === 'textarea')!.props.value, 'Keep my note')
+  h.button(tree, 'Keep my draft for saving')!.props.onClick()
+  tree = h.render()
+  assert.equal(h.button(tree, 'Save changes')!.props.disabled, false)
+  h.button(tree, 'Save changes')!.props.onClick()
+  assert.equal(h.submitted().notes, 'Keep my note')
+  assert.equal(h.submitted().revision, 'r2')
+  assert.equal(h.submitted().billIds.length, 0)
 })
