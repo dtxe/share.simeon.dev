@@ -1,0 +1,43 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - generic
+    - button "Receipt & items" [expanded=true, ref=e5]
+      - StaticText "Receipt & items"
+    - button "Scan receipt — photo or upload" [ref=e6]
+    - textbox "Item name" [ref=e7]: Noodles
+      - StaticText "Noodles"
+    - textbox "0.00" [ref=e8]: 18.00
+      - StaticText "18.00"
+    - button "Remove item" [ref=e9]
+    - textbox "Item name" [ref=e10]: Salad
+      - StaticText "Salad"
+    - textbox "0.00" [ref=e11]: 12.00
+      - StaticText "12.00"
+    - button "Remove item" [ref=e12]
+    - textbox "+ Add item" [ref=e13]: Dumplings
+      - StaticText "Dumplings"
+    - textbox "0.00" [ref=e14]: 6.00
+      - StaticText "6.00"
+    - StaticText "Subtotal"
+    - StaticText "$30.00"
+  - button "Who's in 3 people" [expanded=false, ref=e15]
+    - StaticText "Who's in"
+    - StaticText "3 people"
+  - generic
+    - button "Total paid" [expanded=true, ref=e16]
+      - StaticText "Total paid"
+    - StaticText "$"
+    - textbox "30.00" [ref=e17]
+    - button "Use subtotal" [ref=e18]
+  - button "Divvy up 2 unmatched" [expanded=false, ref=e19]
+    - StaticText "Divvy up"
+    - StaticText "2"
+    - StaticText " unmatched"
+  - generic
+    - StaticText "0 of 2 assigned"
+    - button "Settle up →" [ref=e20]

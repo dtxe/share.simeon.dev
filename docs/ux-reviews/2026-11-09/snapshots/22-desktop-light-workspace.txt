@@ -1,0 +1,22 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e2]
+    - link "History" [ref=e3]
+    - button "Profile" [ref=e4]
+  - paragraph
+    - StaticText "The bill"
+  - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e5]
+    - StaticText "Receipt & items"
+    - StaticText "3 items, $36.00 subtotal"
+  - button "Who's in 3 people" [expanded=false, ref=e6]
+    - StaticText "Who's in"
+    - StaticText "3 people"
+  - button "Total paid $44.00 (+22.2%) incl. tax and tip" [expanded=false, ref=e7]
+    - StaticText "Total paid"
+    - StaticText "$44.00 (+22.2%) incl. tax and tip"
+  - button "Divvy up All matched" [expanded=false, ref=e8]
+    - StaticText "Divvy up"
+    - StaticText "All matched"
+  - generic
+    - StaticText "3 of 3 assigned"
+    - button "Settle up →" [ref=e9]

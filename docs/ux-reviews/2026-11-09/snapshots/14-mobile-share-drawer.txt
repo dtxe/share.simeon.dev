@@ -1,0 +1,7 @@
+- generic
+  - dialog "Share this split"
+    - heading "Share this split" [level=2, ref=e1]
+    - StaticText "http://localhost:18001/s/bv_7pDyJE_xwQw14wwXr8_Aqg"
+    - button "Copy link" [ref=e2]
+    - button "Share…" [ref=e3]
+    - button "Revoke and regenerate link" [ref=e4]

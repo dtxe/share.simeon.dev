@@ -1,0 +1,40 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e3]
+    - link "History" [ref=e4]
+    - button "Profile" [ref=e5]
+  - heading "The bill" [level=1, ref=e2]
+  - paragraph
+    - StaticText "Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments."
+  - generic
+    - button "Receipt & items" [expanded=true, ref=e6]
+      - StaticText "Receipt & items"
+    - button "View receipt photo" [ref=e7]
+      - image "Receipt"
+    - button "Re-upload photo" [ref=e8]
+    - paragraph
+      - StaticText "Scanning failed. Your photo is saved — add items below or try another photo."
+    - form "Add item"
+      - LabelText
+        - StaticText "Item name"
+        - textbox "Item name" [ref=e15]
+      - LabelText
+        - StaticText "Price ($)"
+        - textbox "Price ($)" [ref=e16]
+      - button "Add item" [disabled, ref=e14]
+    - StaticText "Subtotal"
+    - StaticText "$0.00"
+    - button "Done adding items →" [disabled, ref=e9]
+  - generic
+    - button "Who's in" [expanded=false, ref=e10]
+      - StaticText "Who's in"
+  - generic
+    - button "Total paid" [expanded=false, ref=e11]
+      - StaticText "Total paid"
+  - button "Divvy up" [expanded=false, ref=e12]
+    - StaticText "Divvy up"
+  - paragraph
+    - StaticText "Add items and people to review your split."
+  - generic
+    - StaticText "$0.00"
+    - button "Review split →" [disabled, ref=e13]

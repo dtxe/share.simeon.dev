@@ -1,0 +1,58 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e9]
+    - link "History" [ref=e10]
+    - button "Profile" [ref=e11]
+  - button "← Edit split" [ref=e2]
+  - status
+    - heading "Incomplete split — provisional amounts" [level=2, ref=e12]
+    - paragraph
+      - StaticText "2 items are still unassigned."
+    - paragraph
+      - StaticText "Unallocated: $22.00"
+    - paragraph
+      - StaticText "Finish editing before sharing. Review does not send or collect payments."
+  - LabelText
+    - StaticText "Bill name · tap to edit"
+  - textbox "Bill name · tap to edit" [ref=e3]: Bill · Nov 10, 2026
+    - StaticText "Bill · Nov 10, 2026"
+  - StaticText "Subtotal"
+  - StaticText "$36.00"
+  - StaticText "Taxes & tip"
+  - StaticText "$8.00"
+  - StaticText "Total paid"
+  - StaticText "$44.00"
+  - paragraph
+    - StaticText "Tax, tip and discounts are split in proportion to each person's items. Remainder cents go to the largest fractional shares, so equal shares can differ by a cent. These are cost allocations, not payments. Add payment instructions in Notes if needed."
+  - LabelText
+    - StaticText "Notes"
+  - textbox "Notes" [ref=e4]
+  - StaticText "Visible to anyone with the share link."
+  - StaticText "0"
+  - StaticText "/"
+  - StaticText "500"
+  - button "Finish editing" [ref=e5]
+  - button "A Alex $11.00" [expanded=true, ref=e6]
+    - StaticText "A"
+    - StaticText "Alex"
+    - StaticText "$11.00"
+  - StaticText "1/2 = 50%"
+  - StaticText "Noodles"
+  - StaticText "$9.00"
+  - StaticText "Tax/tip & rounding"
+  - StaticText "$2.00"
+  - StaticText "Total"
+  - StaticText "$11.00"
+  - button "B Blair $11.00" [expanded=false, ref=e7]
+    - StaticText "B"
+    - StaticText "Blair"
+    - StaticText "$11.00"
+  - button "C Casey $0.00" [expanded=false, ref=e8]
+    - StaticText "C"
+    - StaticText "Casey"
+    - StaticText "$0.00"
+  - paragraph
+    - StaticText "Sharing is unavailable until this split is complete."
+  - generic
+    - button "Edit split" [ref=e13]
+    - button "Create share link" [disabled, ref=e14]

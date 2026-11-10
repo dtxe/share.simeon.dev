@@ -36,9 +36,7 @@ export function Section({
           <ChevronDown size={18} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
         </span>
       </button>
-      {open && (
-        <div className="border-t border-dashed border-border px-4 py-4">{children}</div>
-      )}
+      <div hidden={!open} className="border-t border-dashed border-border px-4 py-4">{children}</div>
     </section>
   )
 }

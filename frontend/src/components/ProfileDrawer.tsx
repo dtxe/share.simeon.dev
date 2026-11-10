@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'wouter'
 import { Drawer } from 'vaul'
 import { useQueryClient } from '@tanstack/react-query'
@@ -22,21 +22,42 @@ export function ProfileDrawer({
   const [, navigate] = useLocation()
   const auth = useAuthActions()
   const theme = useThemePreference()
+  const [confirmLogout, setConfirmLogout] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
+  const logoutPending = useRef(false)
+  const hasRecovery = !!(me?.hasEmail || (me?.hasPasskey && me?.passkeysEnabled))
 
   // vaul's Drawer.Root doesn't remount on close/reopen — only the portal's
   // visibility toggles — so stage/email/code state must be reset explicitly
   // whenever the drawer opens, or it shows stale data from the last visit.
   useEffect(() => {
-    if (open) auth.reset()
+    if (open) {
+      auth.reset()
+      setConfirmLogout(false)
+      setLogoutError(null)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   async function logout() {
-    await api.logout()
-    await invalidateMe()
-    qc.invalidateQueries({ queryKey: ['myBills'] })
-    onOpenChange(false)
-    navigate('/')
+    if (logoutPending.current) return
+    logoutPending.current = true
+    setLoggingOut(true)
+    setLogoutError(null)
+    try {
+      await api.logout()
+      await qc.cancelQueries()
+      qc.clear()
+      await invalidateMe()
+      onOpenChange(false)
+      navigate('/')
+    } catch {
+      setLogoutError('Could not confirm logout. Check your connection and try again.')
+    } finally {
+      logoutPending.current = false
+      setLoggingOut(false)
+    }
   }
 
   return (
@@ -44,7 +65,8 @@ export function ProfileDrawer({
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 bg-overlay" />
         <Drawer.Content className="fixed inset-x-0 bottom-0 rounded-t-2xl bg-surface p-6 pb-8">
-          <Drawer.Title className="mb-4 text-base font-semibold">Your account</Drawer.Title>
+          <Drawer.Title className="mb-2 text-base font-semibold">Your account</Drawer.Title>
+          <Drawer.Description className="mb-4 text-sm text-foreground-muted">{me?.passkeysEnabled ? 'Add an email or passkey' : 'Add an email'} to recover your bills on another device. No sign-up is required to split a bill.</Drawer.Description>
 
           <div className="mb-4 flex flex-col gap-1 text-sm">
             <span>Email — {me?.email ?? 'not linked'}</span>
@@ -85,38 +107,44 @@ export function ProfileDrawer({
                   </Button>
                 </>
               )}
-              <Button variant="destructive" onClick={() => void logout()}>
-                Log out
-              </Button>
+              {confirmLogout ? (
+                <div role="alert" className="rounded-lg border border-warning bg-warning-soft p-3 text-sm text-warning">
+                  <p>{me?.hasPasskey
+                    ? 'Passkey sign-in is currently disabled. Add an email before logging out so you can recover your bills while it is unavailable.'
+                    : 'No email or passkey is linked. Logging out may permanently lose access to your saved bills. It does not delete the bills.'}</p>
+                  <div className="mt-3 flex flex-col gap-2">
+                    <Button onClick={() => { setConfirmLogout(false); auth.setStage('email') }}>Add email first</Button>
+                    <Button variant="secondary" disabled={loggingOut} onClick={() => setConfirmLogout(false)}>Cancel</Button>
+                    <Button variant="destructive" disabled={loggingOut} onClick={() => void logout()}>{loggingOut ? 'Logging out…' : 'Log out anyway'}</Button>
+                  </div>
+                </div>
+              ) : <Button variant="destructive" disabled={!me || loggingOut} onClick={() => hasRecovery ? void logout() : setConfirmLogout(true)}>
+                {loggingOut ? 'Logging out…' : 'Log out'}
+              </Button>}
             </div>
           )}
 
           {auth.stage === 'email' && (
-            <div className="flex gap-2">
-              <input
-                type="email"
-                inputMode="email"
-                placeholder="you@example.com"
-                value={auth.email}
-                onChange={(e) => auth.setEmail(e.target.value)}
-                className="flex-1 rounded-md border border-border bg-surface px-3 py-2"
-              />
-              <Button onClick={() => void auth.requestCode()}>Send code</Button>
-            </div>
+            <form onSubmit={(event) => { event.preventDefault(); void auth.requestCode() }} className="flex flex-col gap-2">
+              <p className="text-sm text-foreground-muted">We'll email a verification code to link your bills for recovery and cross-device access.</p>
+              <label htmlFor="recovery-email" className="text-sm">Email address</label>
+              <input id="recovery-email" type="email" inputMode="email" autoComplete="email" required
+                placeholder="you@example.com" value={auth.email} onChange={(e) => auth.setEmail(e.target.value)}
+                className="min-h-11 min-w-0 rounded-md border border-border bg-surface px-3 py-2" />
+              <Button type="submit" disabled={auth.busy !== null}>Send code</Button>
+              <Button variant="secondary" disabled={auth.busy !== null} onClick={auth.reset}>Cancel</Button>
+            </form>
           )}
 
           {auth.stage === 'code' && (
-            <div className="flex gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="6-digit code"
-                value={auth.code}
-                onChange={(e) => auth.setCode(e.target.value)}
-                className="flex-1 rounded-md border border-border bg-surface px-3 py-2"
-              />
-              <Button onClick={() => void auth.verifyCode()}>Verify</Button>
-            </div>
+            <form onSubmit={(event) => { event.preventDefault(); void auth.verifyCode() }} className="flex flex-col gap-2">
+              <label htmlFor="recovery-code" className="text-sm">Verification code sent to {auth.email}</label>
+              <input id="recovery-code" type="text" inputMode="numeric" autoComplete="one-time-code" required
+                placeholder="6-digit code" value={auth.code} onChange={(e) => auth.setCode(e.target.value)}
+                className="min-h-11 min-w-0 rounded-md border border-border bg-surface px-3 py-2" />
+              <Button type="submit" disabled={auth.busy !== null}>Verify</Button>
+              <Button variant="secondary" disabled={auth.busy !== null} onClick={auth.reset}>Cancel</Button>
+            </form>
           )}
 
           {auth.busy && auth.passkeysSupported && (
@@ -124,7 +152,8 @@ export function ProfileDrawer({
               Working on {auth.busy === 'register' ? 'creating' : 'using'} your passkey…
             </p>
           )}
-          {auth.error && <p className="mt-3 text-sm text-danger">{auth.error}</p>}
+          {auth.error && <p role="alert" className="mt-3 text-sm text-danger">{auth.error}</p>}
+          {logoutError && <p role="alert" className="mt-3 text-sm text-danger">{logoutError}</p>}
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

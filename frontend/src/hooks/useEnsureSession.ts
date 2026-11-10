@@ -1,5 +1,4 @@
 import { useCallback, useRef } from 'react'
-import { useLocation } from 'wouter'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 
@@ -9,7 +8,6 @@ import { api } from '../lib/api'
 // creating one per page view would spam empty rows.
 export function useEnsureSession(routeId: string | undefined) {
   const inflight = useRef<Promise<string> | null>(null)
-  const [, navigate] = useLocation()
   const qc = useQueryClient()
 
   const ensure = useCallback((): Promise<string> => {
@@ -19,7 +17,8 @@ export function useEnsureSession(routeId: string | undefined) {
         .createSession()
         .then((sess) => {
           qc.invalidateQueries({ queryKey: ['myBills'] })
-          navigate(`/bill/${sess.id}`, { replace: true })
+          // The caller navigates only after its first write succeeds. Navigating
+          // here unmounts the unsaved item form and loses its draft on failure.
           return sess.id
         })
         .catch((err) => {
@@ -28,7 +27,7 @@ export function useEnsureSession(routeId: string | undefined) {
         })
     }
     return inflight.current
-  }, [routeId, navigate, qc])
+  }, [routeId, qc])
 
   return ensure
 }

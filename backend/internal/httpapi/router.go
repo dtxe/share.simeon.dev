@@ -90,6 +90,7 @@ func NewRouter(s *Server) http.Handler {
 		api.Get("/sessions/{id}/breakdown", s.handleBreakdown)
 		api.Post("/sessions/{id}/share", s.handleCreateShare)
 		api.Post("/sessions/{id}/share/rotate", s.handleRotateShare)
+		api.Delete("/sessions/{id}/share", s.handleRevokeShare)
 
 		api.Post("/sessions/{id}/people", s.handleAddPerson)
 		api.Patch("/people/{personId}", s.handleRenamePerson)

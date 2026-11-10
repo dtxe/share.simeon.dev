@@ -1,0 +1,51 @@
+[
+  {
+    "name": "review example",
+    "dishes": [{"id":"noodles","unitPriceCents":1800,"quantity":1},{"id":"salad","unitPriceCents":1200,"quantity":1},{"id":"dumplings","unitPriceCents":600,"quantity":1}],
+    "portions": [{"dishId":"noodles","personId":"alex","shares":1},{"dishId":"noodles","personId":"blair","shares":1},{"dishId":"salad","personId":"casey","shares":1},{"dishId":"dumplings","personId":"alex","shares":1},{"dishId":"dumplings","personId":"blair","shares":1},{"dishId":"dumplings","personId":"casey","shares":1}],
+    "peopleIds": ["alex","blair","casey"], "totalPaidCents":4400,
+    "want": {"alex":1345,"blair":1344,"casey":1711}
+  },
+  {
+    "name":"one dollar split three ways",
+    "dishes":[{"id":"food","unitPriceCents":100,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":1},{"dishId":"food","personId":"blair","shares":1},{"dishId":"food","personId":"casey","shares":1}],
+    "peopleIds":["alex","blair","casey"], "totalPaidCents":100,
+    "want":{"alex":34,"blair":33,"casey":33}
+  },
+  {
+    "name":"partial split leaves missing money unallocated",
+    "dishes":[{"id":"food","unitPriceCents":1800,"quantity":1},{"id":"other","unitPriceCents":1800,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":1},{"dishId":"food","personId":"blair","shares":1}],
+    "peopleIds":["alex","blair","casey"], "totalPaidCents":4400,
+    "want":{"alex":1100,"blair":1100,"casey":0}
+  },
+  {
+    "name":"unequal shares",
+    "dishes":[{"id":"food","unitPriceCents":1000,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":2},{"dishId":"food","personId":"blair","shares":1}],
+    "peopleIds":["alex","blair"], "totalPaidCents":1100,
+    "want":{"alex":733,"blair":367}
+  },
+  {
+    "name":"free item",
+    "dishes":[{"id":"food","unitPriceCents":0,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":1}],
+    "peopleIds":["alex"], "totalPaidCents":0,
+    "want":{"alex":0}
+  },
+  {
+    "name":"negative adjustment",
+    "dishes":[{"id":"food","unitPriceCents":1000,"quantity":1},{"id":"discount","unitPriceCents":-100,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":1},{"dishId":"food","personId":"blair","shares":1},{"dishId":"discount","personId":"alex","shares":1}],
+    "peopleIds":["alex","blair"], "totalPaidCents":900,
+    "want":{"alex":400,"blair":500}
+  },
+  {
+    "name":"one cent unequal shares",
+    "dishes":[{"id":"food","unitPriceCents":1,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":1},{"dishId":"food","personId":"blair","shares":2}],
+    "peopleIds":["alex","blair"], "totalPaidCents":1,
+    "want":{"alex":0,"blair":1}
+  }
+]

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useLocation } from 'wouter'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { Section } from '../components/ui/Section'
@@ -13,6 +13,7 @@ import { useEnsureSession } from '../hooks/useEnsureSession'
 import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail } from '../lib/api'
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
+import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
 
 const EMPTY_PEOPLE: Person[] = []
 const EMPTY_DISHES: Dish[] = []
@@ -31,7 +32,7 @@ function extractErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 503) {
     return "Scanning isn't available right now — add items below."
   }
-  return "Couldn't read the receipt — add items below."
+  return 'Scanning failed. Your photo is saved — add items below or try another photo.'
 }
 
 function uploadErrorMessage(err: unknown): string {
@@ -50,9 +51,33 @@ export default function BillWorkspace() {
   const { id: routeId } = useParams<{ id?: string }>()
   const [, navigate] = useLocation()
   const qc = useQueryClient()
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const ensure = useEnsureSession(routeId)
+  const [writeCount, setWriteCount] = useState(0)
+  const [totalHasDraft, setTotalHasDraft] = useState(false)
+  const pendingPortions = useIsMutating({ mutationKey: ['portions', routeId] })
+  async function write<T>(operation: () => Promise<T>): Promise<T> {
+    setWriteCount((count) => count + 1)
+    try { return await operation() } finally { setWriteCount((count) => count - 1) }
+  }
+  const draftKey = ['itemDraft', routeId ?? 'new']
+  const initialDraft = useRef(qc.getQueryData<ItemDraft>(draftKey) ?? EMPTY_ITEM_DRAFT).current
+  const draftRef = useRef(initialDraft)
+  const [receiptHasDraft, setReceiptHasDraft] = useState(!!(initialDraft.name || initialDraft.priceDollars))
+  function recordDraft(draft: ItemDraft) {
+    draftRef.current = draft
+    qc.setQueryData(draftKey, { ...draft, focus: false })
+  }
+  function openCreatedBill(id: string, focusItemEntry = false) {
+    if (!routeId && mounted.current) {
+      qc.setQueryData(['itemDraft', id], { ...draftRef.current, focus: focusItemEntry || !!(draftRef.current.name || draftRef.current.priceDollars) })
+      qc.setQueryData(['itemDraft', 'new'], EMPTY_ITEM_DRAFT)
+      navigate(`/bill/${id}`, { replace: true })
+    }
+  }
 
-  const { data, error, isLoading } = useQuery({
+  const { data, error, isLoading, isFetching } = useQuery({
     queryKey: ['session', routeId],
     queryFn: () => api.getSession(routeId!),
     enabled: !!routeId,
@@ -72,18 +97,21 @@ export default function BillWorkspace() {
   })
 
   function invalidate(id: string) {
-    qc.invalidateQueries({ queryKey: ['session', id] })
+    return Promise.all([
+      qc.invalidateQueries({ queryKey: ['session', id] }),
+      qc.invalidateQueries({ queryKey: ['breakdown', id] }),
+    ])
   }
 
   function setReceiptFlow(id: string, flow: ReceiptFlow) {
-    if (id === 'new') {
-      setNewReceiptFlow(flow)
-    } else {
-      qc.setQueryData(['receiptFlow', id], flow)
-    }
+    // A newly created bill stays on / until the scan completes. Keep the
+    // visible progress and the eventual route's cache in sync during that gap.
+    if (!routeId || id === 'new') setNewReceiptFlow(flow)
+    if (id !== 'new') qc.setQueryData(['receiptFlow', id], flow)
   }
 
   const displayedReceiptFlow = routeId ? receiptFlow : newReceiptFlow
+  const receiptBusy = displayedReceiptFlow.stage === 'uploading' || displayedReceiptFlow.stage === 'parsing'
 
   // --- section open/collapse orchestration ---
   const [open, setOpen] = useState<Record<SectionId, boolean>>({
@@ -107,12 +135,16 @@ export default function BillWorkspace() {
     assign: dishes.length > 0 && unassigned.length === 0,
   }
 
+  const prevComplete = useRef(complete)
   const initialized = useRef(false)
   useEffect(() => {
     if (initialized.current) return
     if (routeId && !data) return
     initialized.current = true
-    const firstIncomplete = SECTION_ORDER.find((id) => !complete[id]) ?? null
+    prevComplete.current = complete
+    const firstIncomplete = (initialDraft.name || initialDraft.priceDollars) || (dishes.length > 0 && people.length === 0)
+      ? 'receipt'
+      : SECTION_ORDER.find((id) => !complete[id]) ?? 'assign'
     setOpen((prev) => {
       const next = { ...prev }
       for (const id of SECTION_ORDER) next[id] = id === firstIncomplete
@@ -121,7 +153,6 @@ export default function BillWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, routeId])
 
-  const prevComplete = useRef(complete)
   useEffect(() => {
     if (!initialized.current) {
       prevComplete.current = complete
@@ -130,7 +161,7 @@ export default function BillWorkspace() {
     let changed = false
     const next = { ...open }
     for (const id of SECTION_ORDER) {
-      if (id !== 'assign' && !prevComplete.current[id] && complete[id] && !userToggled[id]) {
+      if (id !== 'assign' && id !== 'receipt' && !prevComplete.current[id] && complete[id] && !userToggled[id]) {
         next[id] = false
         const idx = SECTION_ORDER.indexOf(id)
         for (let i = idx + 1; i < SECTION_ORDER.length; i++) {
@@ -183,24 +214,29 @@ export default function BillWorkspace() {
     } catch (err) {
       console.error('[receipt] upload failed', { phase, inputType: file.type, inputSize: file.size, error: err })
       setReceiptFlow(id ?? currentKey, { stage: 'failed', error: phase === 'upload' ? uploadErrorMessage(err) : extractErrorMessage(err), retryable: phase === 'extract' ? !isExtractRefused(err) : true })
+    } finally {
+      if (id) openCreatedBill(id)
     }
   }
 
-  const addDish = async (dish: { name: string; unitPriceCents: number }) => {
+  const addDish = (dish: { name: string; unitPriceCents: number }) => write(async () => {
+    if (receiptBusy) throw new Error('Wait for the receipt scan to finish before adding items.')
     const id = await ensure()
     await api.addDish(id, dish)
-    invalidate(id)
-  }
-  const updateDish = async (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => {
+    recordDraft(EMPTY_ITEM_DRAFT)
+    await invalidate(id)
+    openCreatedBill(id, true)
+  })
+  const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
     await api.updateDish(dishId, patch)
-    if (routeId) invalidate(routeId)
-  }
-  const deleteDish = async (dishId: string) => {
+    if (routeId) await invalidate(routeId)
+  })
+  const deleteDish = (dishId: string) => write(async () => {
     await api.deleteDish(dishId)
-    if (routeId) invalidate(routeId)
-  }
+    if (routeId) await invalidate(routeId)
+  })
 
-  const addPeopleMany = async (names: string[]): Promise<string[]> => {
+  const addPeopleMany = (names: string[]): Promise<string[]> => write(async () => {
     const id = await ensure()
     const failed: string[] = []
     for (const name of names) {
@@ -210,25 +246,28 @@ export default function BillWorkspace() {
         failed.push(name)
       }
     }
-    invalidate(id)
+    await invalidate(id)
+    if (failed.length < names.length) openCreatedBill(id)
     return failed
-  }
-  const renamePerson = async (personId: string, name: string) => {
+  })
+  const renamePerson = (personId: string, name: string) => write(async () => {
     await api.renamePerson(personId, name)
-    if (routeId) invalidate(routeId)
-  }
-  const deletePerson = async (personId: string) => {
+    if (routeId) await invalidate(routeId)
+  })
+  const deletePerson = (personId: string) => write(async () => {
     await api.deletePerson(personId)
-    if (routeId) invalidate(routeId)
-  }
+    if (routeId) await invalidate(routeId)
+  })
 
-  const saveTotalPaid = async (cents: number) => {
+  const saveTotalPaid = (cents: number) => write(async () => {
     const id = await ensure()
     await api.updateSession(id, { totalPaidCents: cents })
-    invalidate(id)
-  }
+    await invalidate(id)
+    openCreatedBill(id)
+  })
 
   const upsertPortion = useMutation({
+    mutationKey: ['portions', routeId],
     mutationFn: async (vars: { dishId: string; personId: string; shares: number }) => {
       const id = await ensure()
       await api.upsertPortion(vars.dishId, vars.personId, vars.shares)
@@ -252,7 +291,7 @@ export default function BillWorkspace() {
       if (ctx?.prev && routeId) qc.setQueryData(['session', routeId], ctx.prev)
     },
     onSettled: () => {
-      if (routeId) qc.invalidateQueries({ queryKey: ['session', routeId] })
+      if (routeId) return invalidate(routeId)
     },
   })
 
@@ -263,31 +302,42 @@ export default function BillWorkspace() {
     for (const p of people) upsertPortion.mutate({ dishId, personId: p.id, shares: 1 })
   }
 
-  const [confirmUnassigned, setConfirmUnassigned] = useState(false)
   function goToSettle() {
-    if (unassigned.length > 0 && !confirmUnassigned) {
-      setConfirmUnassigned(true)
-      return
-    }
+    if (receiptBusy || receiptHasDraft || totalHasDraft || writeCount > 0 || pendingPortions > 0 || isFetching) return
     navigate(`/bill/${routeId}/settle`)
   }
 
   if (isAuthError(error)) return <NotAuthorized />
 
   const assignedCount = dishes.length - unassigned.length
+  const saving = writeCount > 0 || pendingPortions > 0 || isFetching
+  const reviewHint = receiptBusy ? 'Wait for the receipt scan to finish.'
+    : receiptHasDraft ? 'Add or discard the pending item before review.'
+    : totalHasDraft ? 'Save or discard the edited total before review.'
+    : saving ? 'Saving changes and updating amounts…'
+    : dishes.length === 0 && people.length === 0 ? 'Add an item and people to review.'
+    : dishes.length === 0 ? 'Add an item to review.'
+    : people.length === 0 ? 'Add people to review.'
+    : unassigned.length > 0 ? 'Assign every item before sharing.'
+    : session?.totalPaidCents == null ? 'Enter the total paid before sharing.'
+    : 'Ready to review your split.'
 
   return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
+    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-40">
       <AppHeader />
 
-      <p className="text-sm font-medium text-foreground-muted">The bill</p>
+      <div>
+        <h1 className="text-sm font-medium">The bill</h1>
+        <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>
+      </div>
 
+      <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
         onToggle={() => toggleSection('receipt')}
         complete={complete.receipt}
-        summary={dishes.length > 0 ? `${dishes.length} items, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
+        summary={receiptHasDraft ? 'Item not added yet' : dishes.length > 0 ? `${dishes.length} ${dishes.length === 1 ? 'item' : 'items'}, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
       >
         <ReceiptSection
           hasReceipt={session?.hasReceipt ?? false}
@@ -303,6 +353,13 @@ export default function BillWorkspace() {
           onAddDish={addDish}
           onUpdateDish={updateDish}
           onDeleteDish={deleteDish}
+          onDraftChange={setReceiptHasDraft}
+          initialDraft={initialDraft}
+          onDraftUpdate={recordDraft}
+          onDone={() => {
+            setUserToggled((prev) => ({ ...prev, receipt: true }))
+            setOpen((prev) => ({ ...prev, receipt: false, people: true }))
+          }}
         />
       </Section>
 
@@ -311,7 +368,7 @@ export default function BillWorkspace() {
         open={open.people}
         onToggle={() => toggleSection('people')}
         complete={complete.people}
-        summary={people.length > 0 ? `${people.length} people` : undefined}
+        summary={people.length > 0 ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
       >
         <PeopleSection people={people} portions={portions} onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
       </Section>
@@ -336,6 +393,7 @@ export default function BillWorkspace() {
           totalPaidCents={session?.totalPaidCents ?? null}
           fromReceipt={dishes.some((d) => d.source === 'llm_extracted')}
           onSave={saveTotalPaid}
+          onDirtyChange={setTotalHasDraft}
         />
       </Section>
 
@@ -344,8 +402,8 @@ export default function BillWorkspace() {
         open={open.assign}
         onToggle={() => toggleSection('assign')}
         complete={complete.assign}
-        summary={complete.assign ? 'All matched' : undefined}
-        warn={!complete.assign && dishes.length > 0 ? <span className="text-warning">{unassigned.length} unmatched</span> : undefined}
+        summary={complete.assign ? 'All assigned' : undefined}
+        warn={!complete.assign && dishes.length > 0 ? <span className="text-warning">{unassigned.length} unassigned</span> : undefined}
       >
         <AssignSection
           people={people}
@@ -357,33 +415,17 @@ export default function BillWorkspace() {
         />
       </Section>
 
-      {confirmUnassigned && (
-        <div className="fixed inset-x-0 bottom-16 z-10 mx-auto max-w-md rounded-lg border border-warning bg-warning-soft p-3 text-sm shadow-lg">
-          <p className="mb-2">{unassigned.length} dish(es) unassigned.</p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              onClick={() => {
-                for (const dishId of unassigned) splitEvenly(dishId)
-                setConfirmUnassigned(false)
-              }}
-            >
-              Split them evenly
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setConfirmUnassigned(false)}>
-              Keep editing
-            </Button>
-          </div>
+      </fieldset>
+      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
+        <p id="review-prerequisite" role="status" className="text-xs text-foreground-muted">{reviewHint}</p>
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0 font-receipt text-xs text-foreground-muted">
+            {dishes.length > 0 ? `${assignedCount}/${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
+          </span>
+          <Button aria-describedby="review-prerequisite" disabled={receiptBusy || receiptHasDraft || totalHasDraft || saving || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+            {unassigned.length > 0 && dishes.length > 0 && people.length > 0 ? 'Preview incomplete' : 'Review split'}
+          </Button>
         </div>
-      )}
-
-      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between border-t border-border bg-background p-4">
-        <span className="font-receipt text-sm text-foreground-muted">
-          {dishes.length > 0 ? `${assignedCount} of ${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
-        </span>
-        <Button disabled={dishes.length === 0 || people.length === 0} onClick={goToSettle}>
-          Settle up →
-        </Button>
       </div>
     </div>
   )

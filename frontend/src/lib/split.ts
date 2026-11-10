@@ -7,7 +7,7 @@ import type { Dish, Portion } from './api'
  * showing a number as final — this is never the source of truth.
  */
 export function previewOwed(
-  dishes: Dish[],
+  dishes: Pick<Dish, 'id' | 'unitPriceCents'>[],
   portions: Portion[],
   peopleIds: string[],
   totalPaidCents: number,
@@ -22,16 +22,33 @@ export function previewOwed(
 
   const raw = new Map<string, number>()
   for (const id of peopleIds) raw.set(id, 0)
+  const personShares = new Map<string, Map<string, number>>()
   for (const p of portions) {
-    const total = dishTotalShares.get(p.dishId) ?? 0
-    if (total <= 0) continue
-    const dishValue = lineTotal.get(p.dishId) ?? 0
-    raw.set(p.personId, (raw.get(p.personId) ?? 0) + (p.shares / total) * dishValue)
+    if (!personShares.has(p.personId)) personShares.set(p.personId, new Map())
+    const shares = personShares.get(p.personId)!
+    shares.set(p.dishId, (shares.get(p.dishId) ?? 0) + p.shares)
+  }
+  for (const id of peopleIds) {
+    let value = 0
+    for (const d of dishes) {
+      const total = dishTotalShares.get(d.id) ?? 0
+      if (total > 0) value += ((personShares.get(id)?.get(d.id) ?? 0) / total) * d.unitPriceCents
+    }
+    raw.set(id, value)
   }
 
   const scale = subtotal > 0 ? totalPaidCents / subtotal : 0
+  const ideals = peopleIds.map((id) => ({ id, value: (raw.get(id) ?? 0) * scale }))
   const out: Record<string, number> = {}
-  for (const id of peopleIds) out[id] = Math.round((raw.get(id) ?? 0) * scale)
+  for (const { id, value } of ideals) out[id] = Math.floor(value)
+  const target = Math.round(ideals.reduce((sum, person) => sum + person.value, 0))
+  let leftover = target - Object.values(out).reduce((sum, cents) => sum + cents, 0)
+  // Stable sorting preserves the API's people order for equal remainders.
+  ideals.sort((a, b) => (b.value - Math.floor(b.value)) - (a.value - Math.floor(a.value)))
+  for (const { id } of ideals) {
+    if (leftover-- <= 0) break
+    out[id]++
+  }
   return out
 }
 

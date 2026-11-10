@@ -1,0 +1,33 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e3]
+    - link "History" [ref=e4]
+    - button "Profile" [ref=e5]
+  - heading "The bill" [level=1, ref=e2]
+  - paragraph
+    - StaticText "Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments."
+  - generic
+    - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e6]
+      - StaticText "Receipt & items"
+      - StaticText "3 items, $36.00 subtotal"
+  - generic
+    - button "Who's in 3 people" [expanded=false, ref=e7]
+      - StaticText "Who's in"
+      - StaticText "3 people"
+  - generic
+    - button "Total paid" [expanded=true, ref=e8]
+      - StaticText "Total paid"
+    - LabelText
+      - StaticText "Total paid, including tax and tip ($)"
+    - StaticText "$"
+    - textbox "Total paid, including tax and tip ($)" [ref=e9]
+    - button "Use subtotal" [ref=e10]
+  - button "Divvy up 3 unassigned" [expanded=false, ref=e11]
+    - StaticText "Divvy up"
+    - StaticText "3"
+    - StaticText " unassigned"
+  - paragraph
+    - StaticText "You can preview an incomplete split, but must assign every item before sharing."
+  - generic
+    - StaticText "0 of 3 assigned"
+    - button "Preview incomplete split →" [ref=e12]

@@ -4,6 +4,10 @@ import { api } from '../lib/api'
 import { formatCents } from '../lib/split'
 import { PersonBreakdownCard } from '../components/PersonBreakdownCard'
 import { ReceiptImage } from '../components/ReceiptImage'
+import { AllocationExplanation } from '../components/AllocationExplanation'
+import { IncompleteSplit } from '../components/IncompleteSplit'
+import { splitReadiness } from '../lib/readiness'
+import { formatDate } from '../lib/date'
 
 export default function SharedView() {
   const { token } = useParams<{ token: string }>()
@@ -35,12 +39,14 @@ export default function SharedView() {
   const subtotalCents = data.subtotalCents
   const totalPaidCents = data.totalPaidCents
   const taxTip = totalPaidCents != null ? totalPaidCents - subtotalCents : null
+  const readiness = splitReadiness(data.result, data.dishes?.length ?? 1, data.people.length, totalPaidCents, true)
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 p-5">
+      <IncompleteSplit readiness={readiness} publicView />
       <header className="pt-4 text-center">
         <h1 className="text-2xl font-semibold">{data.title ?? data.restaurantName ?? 'Bill split'}</h1>
-        {data.billDate && <p className="text-sm text-foreground-muted">{new Date(data.billDate).toLocaleDateString()}</p>}
+        {data.billDate && <p className="text-sm text-foreground-muted">{formatDate(data.billDate, true)}</p>}
       </header>
 
       <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface p-4 font-receipt text-sm">
@@ -60,6 +66,8 @@ export default function SharedView() {
         </div>
       </div>
 
+      <AllocationExplanation publicView />
+
       {data.notes && (
         <section className="rounded-xl border border-border bg-surface p-4">
           <h2 className="text-sm font-medium">Notes</h2>
@@ -72,7 +80,7 @@ export default function SharedView() {
           const person = data.people.find((person) => person.id === p.personId)
           if (!person) return null
           return canExpand ? (
-            <PersonBreakdownCard key={p.personId} person={person} owedCents={p.owedCents} dishes={dishes} portions={portions} />
+            <PersonBreakdownCard key={p.personId} person={person} owedCents={p.owedCents} dishes={dishes} portions={portions} adjustmentCents={taxTip} />
           ) : (
             <div key={p.personId} className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
               <span className="font-medium">{person.name}</span>

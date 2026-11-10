@@ -1,0 +1,143 @@
+import { expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Route, Router, Switch } from 'wouter'
+import userEvent from '@testing-library/user-event'
+import { memoryLocation } from 'wouter/memory-location'
+import { api, type SessionDetail } from '../lib/api'
+import BillWorkspace from './BillWorkspace'
+
+vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
+vi.mock('../lib/image', () => ({ toUploadableImage: async (file: File) => file }))
+
+const detail: SessionDetail = {
+  session: { id: 'test', title: 'Example', restaurantName: null, billDate: null, subtotalCents: 100,
+    totalPaidCents: 100, notes: null, hasReceipt: false, shareLinkExists: false,
+    shareLinkAvailable: false, shareUrl: null, createdAt: '2026-11-09', updatedAt: '2026-11-09' },
+  people: [{ id: 'alex', sessionId: 'test', name: 'Alex', sortOrder: 0 }],
+  dishes: [{ id: 'food', sessionId: 'test', name: 'Food', unitPriceCents: 100, sortOrder: 0, source: 'manual' }],
+  portions: [{ dishId: 'food', personId: 'alex', shares: 1 }],
+}
+function mount(data: SessionDetail) {
+  vi.spyOn(api, 'getSession').mockResolvedValue(data)
+  const { hook } = memoryLocation({ path: '/bill/test' })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><Router hook={hook}><Route path="/bill/:id"><BillWorkspace /></Route></Router></QueryClientProvider>)
+  return client
+}
+
+function mountNew() {
+  const location = memoryLocation({ path: '/' })
+  const { hook } = location
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><Router hook={hook}><Switch>
+    <Route path="/">{() => <BillWorkspace key="new" />}</Route>
+    <Route path="/bill/:id">{(params) => <BillWorkspace key={params.id} />}</Route>
+    <Route path="/history">History destination</Route>
+  </Switch></Router></QueryClientProvider>)
+  return Object.assign(userEvent.setup(), { location })
+}
+
+it('opens assignment when an existing complete bill hydrates', async () => {
+  mount(detail)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Divvy up' }).getAttribute('aria-expanded')).toBe('true'))
+  expect(screen.getByRole('button', { name: /Receipt & items/ }).getAttribute('aria-expanded')).toBe('false')
+})
+it('opens the first incomplete section rather than treating hydration as user completion', async () => {
+  mount({ ...detail, session: { ...detail.session, totalPaidCents: null } })
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Total paid' }).getAttribute('aria-expanded')).toBe('true'))
+  expect(screen.getByRole('button', { name: /Receipt & items/ }).getAttribute('aria-expanded')).toBe('false')
+})
+
+it('transfers an unsaved item and focus when adding people creates the first session', async () => {
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'addPerson').mockResolvedValue(detail.people[0])
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, dishes: [], portions: [] })
+  const add = vi.spyOn(api, 'addDish')
+  const user = mountNew()
+  await user.type(screen.getByLabelText('Item name'), 'Dumplings')
+  await user.type(screen.getByLabelText('Price ($)'), '6.00')
+  await user.click(screen.getByRole('button', { name: 'Receipt & items' }))
+  await user.click(screen.getByRole('button', { name: "Who's in" }))
+  await user.type(screen.getByPlaceholderText('One name per line'), 'Alex')
+  await user.click(screen.getByRole('button', { name: 'Add everyone' }))
+  await waitFor(() => expect(api.getSession).toHaveBeenCalledWith('test'))
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).value).toBe('Dumplings')
+  expect((screen.getByLabelText('Price ($)') as HTMLInputElement).value).toBe('6.00')
+  expect(document.activeElement).toBe(screen.getByLabelText('Item name'))
+  expect(add).not.toHaveBeenCalled()
+})
+
+it('focuses a fresh empty item row after the first successful item creates a bill', async () => {
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'addDish').mockResolvedValue(detail.dishes[0])
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, people: [], portions: [] })
+  const user = mountNew()
+  await user.type(screen.getByLabelText('Item name'), 'Food')
+  await user.type(screen.getByLabelText('Price ($)'), '1.00')
+  await user.keyboard('{Enter}')
+  await screen.findByLabelText('Name for Food')
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).value).toBe('')
+  expect(document.activeElement).toBe(screen.getByLabelText('Item name'))
+})
+
+it('shows Reading and prevents competing manual writes while first extraction is pending', async () => {
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
+  const extract = vi.spyOn(api, 'extract').mockReturnValue(new Promise(() => {}))
+  const add = vi.spyOn(api, 'addDish')
+  const user = mountNew()
+  const file = document.querySelector('input[type=file]') as HTMLInputElement
+  await user.upload(file, new File(['fake'], 'receipt.jpg', { type: 'image/jpeg' }))
+  await waitFor(() => expect(extract).toHaveBeenCalledTimes(1))
+  expect(screen.getByRole('button', { name: 'Reading your receipt…' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Uploading…' })).toBeNull()
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).readOnly).toBe(true)
+  await user.type(screen.getByLabelText('Item name'), 'Manual')
+  await user.click(screen.getByRole('button', { name: 'Add item' }))
+  expect(add).not.toHaveBeenCalled()
+})
+
+it('requires adding or explicitly discarding a draft before scanning', async () => {
+  const upload = vi.spyOn(api, 'uploadReceipt')
+  const user = mountNew()
+  await user.type(screen.getByLabelText('Item name'), 'Dumplings')
+  expect((screen.getByRole('button', { name: 'Scan receipt — photo or upload' }) as HTMLButtonElement).disabled).toBe(true)
+  await user.click(screen.getByRole('button', { name: 'Discard pending item' }))
+  expect((screen.getByRole('button', { name: 'Scan receipt — photo or upload' }) as HTMLButtonElement).disabled).toBe(false)
+  expect(upload).not.toHaveBeenCalled()
+})
+
+it('waits for total saves and invalidates cached server breakdowns before review', async () => {
+  let finish!: () => void
+  const update = vi.spyOn(api, 'updateSession').mockReturnValue(new Promise<void>((resolve) => { finish = resolve }))
+  const client = mount(detail)
+  client.setQueryData(['breakdown', 'test'], { old: true })
+  const user = userEvent.setup()
+  await screen.findByRole('button', { name: 'Divvy up' })
+  await user.click(screen.getByRole('button', { name: /Total paid/ }))
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, session: { ...detail.session, totalPaidCents: 200 } })
+  const input = screen.getByLabelText('Total paid, including tax and tip ($)')
+  await user.clear(input)
+  await user.type(input, '2.00')
+  fireEvent.blur(input)
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+  expect((screen.getByRole('button', { name: /Review split/ }) as HTMLButtonElement).disabled).toBe(true)
+  finish()
+  await waitFor(() => expect((screen.getByRole('button', { name: /Review split/ }) as HTMLButtonElement).disabled).toBe(false))
+  expect(client.getQueryState(['breakdown', 'test'])?.isInvalidated).toBe(true)
+})
+
+it('does not navigate back to a new bill when a scan finishes after leaving the workspace', async () => {
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
+  vi.spyOn(api, 'getSession').mockResolvedValue(detail)
+  let finish!: (result: { items: [] }) => void
+  vi.spyOn(api, 'extract').mockReturnValue(new Promise((resolve) => { finish = resolve }))
+  const user = mountNew()
+  await user.upload(document.querySelector('input[type=file]') as HTMLInputElement, new File(['fake'], 'receipt.jpg', { type: 'image/jpeg' }))
+  await waitFor(() => expect(api.extract).toHaveBeenCalledTimes(1))
+  act(() => user.location.navigate('/history'))
+  await act(async () => { finish({ items: [] }) })
+  expect(screen.getByText('History destination')).toBeTruthy()
+})

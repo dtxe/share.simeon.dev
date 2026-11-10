@@ -1,0 +1,26 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e4]
+    - link "History" [ref=e5]
+    - button "Profile" [ref=e6]
+  - heading "Your bills" [level=1, ref=e2]
+  - button "Add an email to keep your bills across devices." [ref=e3]
+  - list
+    - listitem [level=1]
+      - button "Friday dinner — fixed 11/10/2026 $44.00 Total paid" [ref=e7]
+        - StaticText "Friday dinner — fixed"
+        - StaticText "11/10/2026"
+        - StaticText "$44.00"
+        - StaticText "Total paid"
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $0.00 Subtotal" [ref=e8]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$0.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Friday dinner — example 11/10/2026 $44.00 Total paid" [ref=e9]
+        - StaticText "Friday dinner — example"
+        - StaticText "11/10/2026"
+        - StaticText "$44.00"
+        - StaticText "Total paid"

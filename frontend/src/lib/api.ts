@@ -205,6 +205,7 @@ export const api = {
 
   createShare: (sessionId: string) =>
     request<{ viewToken: string | null; shareUrl: string | null; shareLinkExists: boolean; shareLinkAvailable: boolean }>(`/sessions/${enc(sessionId)}/share`, { method: 'POST' }),
+  revokeShare: (sessionId: string) => request<void>(`/sessions/${enc(sessionId)}/share`, { method: 'DELETE' }),
   rotateShare: (sessionId: string) =>
     request<{ viewToken: string; shareUrl: string; shareLinkExists: boolean; shareLinkAvailable: boolean }>(`/sessions/${enc(sessionId)}/share/rotate`, { method: 'POST' }),
 

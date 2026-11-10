@@ -1,0 +1,45 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e8]
+    - link "History" [ref=e9]
+    - button "Profile" [ref=e10]
+  - button "← Edit split" [ref=e2]
+  - textbox [ref=e11]: Bill · 11/10/2026
+    - StaticText "Bill · 11/10/2026"
+  - StaticText "Subtotal"
+  - StaticText "$36.00"
+  - StaticText "Taxes & tip"
+  - StaticText "$8.00"
+  - StaticText "Total paid"
+  - StaticText "$44.00"
+  - LabelText
+    - StaticText "Notes"
+  - textbox "Notes" [ref=e3]
+  - StaticText "Visible to anyone with the share link."
+  - StaticText "0"
+  - StaticText "/"
+  - StaticText "500"
+  - button "2 dish(es) still unassigned — tap to fix" [ref=e4]
+    - StaticText "2 dish(es) still unassigned — tap to fix"
+  - button "A Alex $11.00" [expanded=true, ref=e5]
+    - StaticText "A"
+    - StaticText "Alex"
+    - StaticText "$11.00"
+  - StaticText "1/2 = 50%"
+  - StaticText "Noodles"
+  - StaticText "$9.00"
+  - StaticText "Taxes and tip"
+  - StaticText "$2.00"
+  - StaticText "Total"
+  - StaticText "$11.00"
+  - button "B Blair $11.00" [expanded=false, ref=e6]
+    - StaticText "B"
+    - StaticText "Blair"
+    - StaticText "$11.00"
+  - button "C Casey $0.00" [expanded=false, ref=e7]
+    - StaticText "C"
+    - StaticText "Casey"
+    - StaticText "$0.00"
+  - generic
+    - button "Edit split" [ref=e12]
+    - button "Create share link" [ref=e13]

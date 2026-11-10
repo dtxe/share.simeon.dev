@@ -1,0 +1,24 @@
+- generic
+  - banner
+    - link "Share" [ref=e7]
+    - link "History" [ref=e8]
+    - button "Profile" [ref=e9]
+  - heading "Your bills" [level=1, ref=e1]
+  - button "Add an email to keep your bills across devices." [ref=e2]
+  - list
+    - listitem [level=1]
+      - button "Friday dinner — example 11/10/2026 $36.00" [ref=e13]
+        - StaticText "Friday dinner — example"
+        - StaticText "11/10/2026"
+        - StaticText "$36.00"
+  - dialog "Your account"
+    - heading "Your account" [level=2, ref=e3]
+    - StaticText "Email — "
+    - StaticText "not linked"
+    - heading "Appearance" [level=3, ref=e4]
+    - group "Appearance"
+      - button "System" [ref=e10]
+      - button "Light" [ref=e11]
+      - button "Dark" [ref=e12]
+    - textbox "you@example.com" [ref=e5]
+    - button "Send code" [ref=e6]

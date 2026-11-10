@@ -1,0 +1,13 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e4]
+    - link "History" [ref=e5]
+    - button "Profile" [ref=e6]
+  - heading "Your bills" [level=1, ref=e2]
+  - button "Add an email to keep your bills across devices." [ref=e3]
+  - list
+    - listitem [level=1]
+      - button "Friday dinner — example 11/10/2026 $36.00" [ref=e7]
+        - StaticText "Friday dinner — example"
+        - StaticText "11/10/2026"
+        - StaticText "$36.00"

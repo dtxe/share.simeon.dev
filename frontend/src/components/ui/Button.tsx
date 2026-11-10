@@ -24,8 +24,8 @@ const button = cva(
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof button> {}
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant, size, ...props },
+  { className, variant, size, type = 'button', ...props },
   ref,
 ) {
-  return <button ref={ref} className={twMerge(button({ variant, size }), className)} {...props} />
+  return <button ref={ref} type={type} className={twMerge(button({ variant, size }), className)} {...props} />
 })

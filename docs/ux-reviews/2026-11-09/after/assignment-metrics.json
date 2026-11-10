@@ -1,0 +1,39 @@
+{
+  "documentWidth": 390,
+  "steppers": [
+    {
+      "height": 44,
+      "label": "Decrease Casey's shares of Noodles",
+      "width": 44
+    },
+    {
+      "height": 44,
+      "label": "Increase Casey's shares of Noodles",
+      "width": 44
+    },
+    {
+      "height": 44,
+      "label": "Decrease Casey's shares of Salad",
+      "width": 44
+    },
+    {
+      "height": 44,
+      "label": "Increase Casey's shares of Salad",
+      "width": 44
+    },
+    {
+      "height": 44,
+      "label": "Decrease Casey's shares of Dumplings",
+      "width": 44
+    },
+    {
+      "height": 44,
+      "label": "Increase Casey's shares of Dumplings",
+      "width": 44
+    }
+  ],
+  "viewport": {
+    "height": 844,
+    "width": 390
+  }
+}

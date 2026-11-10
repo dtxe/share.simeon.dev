@@ -1,0 +1,12 @@
+- generic
+  - dialog "Share this split"
+    - heading "Share this split" [level=2, ref=e1]
+    - paragraph
+      - StaticText "Anyone with this link can view everyone's names, amounts, item breakdowns, notes and any receipt photo. They cannot edit the bill."
+    - StaticText "http://localhost:18001/s/bv_K4gOfZHzBUocN5j50KoraA"
+    - button "Copy link" [ref=e2]
+    - button "Share…" [ref=e3]
+    - button "Revoke and regenerate link" [ref=e4]
+    - button "Revoke link without replacing" [ref=e5]
+    - paragraph
+      - StaticText "Revoking stops all existing URLs from working. Your bill stays saved."

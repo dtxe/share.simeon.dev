@@ -1,0 +1,56 @@
+- generic
+  - banner
+    - link "Share" [ref=e6]
+    - link "History" [ref=e7]
+    - button "Profile" [ref=e8]
+  - heading "Your bills" [level=1, ref=e1]
+  - button "Add an email to keep your bills across devices." [ref=e2]
+  - list
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $6.00 Subtotal" [ref=e15]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$6.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $0.00 Subtotal" [ref=e16]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$0.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Friday dinner — fixed 11/10/2026 $44.00 Total paid" [ref=e17]
+        - StaticText "Friday dinner — fixed"
+        - StaticText "11/10/2026"
+        - StaticText "$44.00"
+        - StaticText "Total paid"
+    - listitem [level=1]
+      - button "Untitled bill 11/10/2026 $0.00 Subtotal" [ref=e18]
+        - StaticText "Untitled bill"
+        - StaticText "11/10/2026"
+        - StaticText "$0.00"
+        - StaticText "Subtotal"
+    - listitem [level=1]
+      - button "Friday dinner — example 11/10/2026 $44.00 Total paid" [ref=e19]
+        - StaticText "Friday dinner — example"
+        - StaticText "11/10/2026"
+        - StaticText "$44.00"
+        - StaticText "Total paid"
+  - dialog "Your account"
+    - heading "Your account" [level=2, ref=e3]
+    - paragraph
+      - StaticText "Add an email to recover your bills on another device. No sign-up is required to split a bill."
+    - StaticText "Email — "
+    - StaticText "not linked"
+    - heading "Appearance" [level=3, ref=e4]
+    - group "Appearance"
+      - button "System" [ref=e9]
+      - button "Light" [ref=e10]
+      - button "Dark" [ref=e11]
+    - button "Add email" [ref=e5]
+    - alert
+      - paragraph
+        - StaticText "No email or passkey is linked. Logging out may permanently lose access to your saved bills. It does not delete the bills."
+      - button "Add email first" [ref=e12]
+      - button "Cancel" [ref=e13]
+      - button "Log out anyway" [ref=e14]
