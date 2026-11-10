@@ -1,0 +1,45 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e3]
+    - link "History" [ref=e4]
+    - button "Profile" [ref=e5]
+  - heading "The bill" [level=1, ref=e2]
+  - paragraph
+    - StaticText "Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments."
+  - group
+    - generic
+      - button "Receipt & items" [expanded=true, ref=e7]
+        - StaticText "Receipt & items"
+      - button "Scan receipt — photo or upload" [disabled, ref=e8]
+      - paragraph
+        - StaticText "Add or discard the pending item before scanning a receipt."
+      - form "Add item"
+        - LabelText
+          - StaticText "Item name"
+          - textbox "Item name" [ref=e15]: Dumplings
+            - StaticText "Dumplings"
+        - LabelText
+          - StaticText "Price ($)"
+          - textbox "Price ($)" [ref=e16]: 6.00
+            - StaticText "6.00"
+        - button "Add item" [ref=e13]
+        - button "Discard pending item" [ref=e14]
+        - paragraph
+          - StaticText "Not added to the subtotal until you press Add item or Enter."
+      - StaticText "Subtotal"
+      - StaticText "$0.00"
+      - button "Done adding items →" [disabled, ref=e9]
+    - generic
+      - button "Who's in 1 person" [expanded=false, ref=e10]
+        - StaticText "Who's in"
+        - StaticText "1 person"
+    - generic
+      - button "Total paid" [expanded=false, ref=e11]
+        - StaticText "Total paid"
+    - button "Divvy up" [expanded=false, ref=e12]
+      - StaticText "Divvy up"
+  - generic
+    - status
+      - StaticText "Add or discard the pending item before review."
+    - StaticText "$0.00"
+    - button "Review split" [disabled, ref=e6]

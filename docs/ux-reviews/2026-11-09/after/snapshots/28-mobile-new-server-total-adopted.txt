@@ -1,0 +1,79 @@
+- generic [ref=e1] clickable [onclick]
+  - banner
+    - link "Share" [ref=e3]
+    - link "History" [ref=e4]
+    - button "Profile" [ref=e5]
+  - heading "The bill" [level=1, ref=e2]
+  - paragraph
+    - StaticText "Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments."
+  - group
+    - generic
+      - button "Receipt & items 3 items, $36.00 subtotal" [expanded=false, ref=e7]
+        - StaticText "Receipt & items"
+        - StaticText "3 items, $36.00 subtotal"
+    - generic
+      - button "Who's in" [expanded=true, ref=e8]
+        - StaticText "Who's in"
+      - list
+        - listitem [level=1]
+          - StaticText "A"
+          - textbox [ref=e17]: Alex
+            - StaticText "Alex"
+          - button "Remove Alex" [ref=e18]
+        - listitem [level=1]
+          - StaticText "B"
+          - textbox [ref=e19]: Blair
+            - StaticText "Blair"
+          - button "Remove Blair" [ref=e20]
+        - listitem [level=1]
+          - StaticText "C"
+          - textbox [ref=e21]: Casey
+            - StaticText "Casey"
+          - button "Remove Casey" [ref=e22]
+      - textbox "One name per line" [ref=e9]
+      - button "Add everyone" [ref=e10]
+      - button "Cancel" [ref=e11]
+    - generic
+      - button "Total paid" [expanded=true, ref=e12]
+        - StaticText "Total paid"
+      - LabelText
+        - StaticText "Total paid, including tax and tip ($)"
+      - StaticText "$"
+      - textbox "Total paid, including tax and tip ($)" [ref=e13]: 44.00
+        - StaticText "44.00"
+      - paragraph
+        - StaticText "+$8.00 (22.2%) vs subtotal $36.00"
+    - generic
+      - button "Divvy up" [expanded=true, ref=e14]
+        - StaticText "Divvy up"
+      - group "Options"
+        - button "By item" [ref=e15]
+        - button "By person" [ref=e16]
+      - paragraph
+        - StaticText "Same split, two views. Shares are relative, not quantities: 1 each splits equally; 2 and 1 split ⅔ and ⅓."
+      - paragraph
+        - StaticText "Item amounts exclude tax/tip. Person totals include the entered total's adjustment."
+      - list
+        - listitem [level=1]
+          - button "Noodles A B $18.00" [expanded=false, ref=e23]
+            - StaticText "Noodles"
+            - StaticText "A"
+            - StaticText "B"
+            - StaticText "$18.00"
+        - listitem [level=1]
+          - button "Salad C $12.00" [expanded=false, ref=e24]
+            - StaticText "Salad"
+            - StaticText "C"
+            - StaticText "$12.00"
+        - listitem [level=1]
+          - button "Dumplings A B C $6.00" [expanded=false, ref=e25]
+            - StaticText "Dumplings"
+            - StaticText "A"
+            - StaticText "B"
+            - StaticText "C"
+            - StaticText "$6.00"
+  - generic
+    - status
+      - StaticText "Ready to review your split."
+    - StaticText "3/3 assigned"
+    - button "Review split" [ref=e6]

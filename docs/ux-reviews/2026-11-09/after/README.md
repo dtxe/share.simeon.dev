@@ -3,6 +3,10 @@
 Follow-up to the [original reviews](../README.md#independent-review),
 [synthesis](../synthesis.md), and [implementation plan](../fix-plan.md).
 
+This is the first remediation packet (01–24). See the
+[re-review disposition and corrective pass](follow-up.md) for subsequent fixes,
+new evidence (25–30), and final verification status.
+
 ## Scope and provenance
 
 - Application code: `bf09914`; review baseline including expanded API tests:
@@ -131,7 +135,11 @@ Viewport captures only; below-fold content is not composited into the image.
 
 ## Re-review
 
-Independent fresh-context reviews are pending. Opus/Sol will inspect visual
-screenshots and source. GLM Latest is explicitly asked for a text/source review
-because its previous run could not render images; it is not counted as a third
-visual review. Review reports and acceptance decisions will be linked here.
+Completed independent reviews:
+- [Opus](reviews/opus.md) — visual/source; OK with notes.
+- [Sol](reviews/sol.md) — visual/source and reproductions; blocked on two P1 state bugs.
+- [GLM Latest](reviews/glm-latest.md) — text/source only; OK with notes.
+
+Sol's reproduced blockers were accepted despite the other verdicts. See the
+[corrective pass and final verification](follow-up.md); the reports above are
+preserved verbatim and do not constitute approval of later changes.
