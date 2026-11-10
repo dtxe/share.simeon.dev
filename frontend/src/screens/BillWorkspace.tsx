@@ -112,11 +112,13 @@ export default function BillWorkspace() {
     assign: dishes.length > 0 && unassigned.length === 0,
   }
 
+  const prevComplete = useRef(complete)
   const initialized = useRef(false)
   useEffect(() => {
     if (initialized.current) return
     if (routeId && !data) return
     initialized.current = true
+    prevComplete.current = complete
     const firstIncomplete = dishes.length > 0 && people.length === 0
       ? 'receipt'
       : SECTION_ORDER.find((id) => !complete[id]) ?? 'assign'
@@ -128,7 +130,6 @@ export default function BillWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, routeId])
 
-  const prevComplete = useRef(complete)
   useEffect(() => {
     if (!initialized.current) {
       prevComplete.current = complete
