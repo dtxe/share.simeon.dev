@@ -31,7 +31,8 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
   const [separateDecisions, setSeparateDecisions] = useState<string[]>([])
   const [renaming, setRenaming] = useState<string | null>(null)
   const [combining, setCombining] = useState<string | null>(null)
-  useUnsavedWarning(dirty)
+  const [combineTarget, setCombineTarget] = useState<number | null>(null)
+  useUnsavedWarning(dirty || combining !== null)
   const save = useMutation({
     mutationFn: () => api.saveTabPeople(id, snapshot.revision, groups.filter(group => group.personIds.length).map(({ id: groupId, name, personIds }) => ({ id: groupId, name: name.trim(), personIds }))),
     onSuccess: () => { if (!active()) return; setDirty(false); void qc.invalidateQueries({ queryKey: ['tabs'] }); navigate(`/tab/${id}`) },
@@ -56,7 +57,7 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
   const hasPeople = groups.some(group => group.personIds.length > 0)
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-28">
     <AppHeader />
-    <Button disabled={save.isPending} variant="ghost" className="self-start" onClick={() => { if (!dirty || window.confirm('Discard unsaved matching edits?')) navigate(`/tab/${id}`) }}>← Tab</Button>
+    <Button disabled={save.isPending} variant="ghost" className="self-start" onClick={() => { if ((!dirty && combining === null) || window.confirm('Discard unsaved person changes?')) navigate(`/tab/${id}`) }}>← Tab</Button>
     <h1 className="text-lg font-semibold">Check people</h1>
     <p className="text-sm text-foreground-muted">People with the same name may be different people. Check the bill appearances before confirming.</p>
     {rosterState === 'warn' && <div role="status" className="text-warning">This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster. Return to the Tab and check the current people before trying again.</div>}
@@ -81,10 +82,20 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
             {question && <div className="mt-2 space-y-2"><p>Is {person.name} on {bill?.title ?? 'this bill'} the same person as someone already on this Tab?</p>{sameNameConfirmedGroups(groups, person.name).map(target => <Button key={target} disabled={save.isPending} variant="secondary" onClick={() => { setGroups(movePerson(groups, personId, person.name, target)); change() }}>Add to {groups[target].name} · {groups[target].personIds.map(sourceId => { const source = snapshot.billPeople.find(item => item.id === sourceId); return snapshot.bills.find(item => item.id === source?.billId)?.title }).filter(Boolean).join(', ')}</Button>)}<Button disabled={save.isPending} variant="secondary" onClick={() => { setSeparateDecisions([...separateDecisions, personId]); change() }}>Keep separate</Button></div>}
           </div>
         })}
-        {groups.filter(item => item.personIds.length).length > 1 && <><Button disabled={save.isPending} variant="secondary" onClick={() => setCombining(combining === key ? null : key)}>Combine with…</Button>{combining === key && <label className="block text-sm">Choose a person to combine with<select disabled={save.isPending} className={field} value="" onChange={event => { const target = Number(event.target.value); let next = groups; for (const personId of group.personIds) next = movePerson(next, personId, group.name, target); setGroups(next); setCombining(null); change() }}><option value="" disabled>Choose a person</option>{groups.map((item, i) => i !== index && item.personIds.length > 0 && <option key={i} value={i}>{item.name}</option>)}</select><span className="block text-foreground-muted">{groups.map((item, i) => i !== index && item.personIds.length > 0 && <span key={i} className="block">{item.name} — {item.personIds.map(sourceId => { const source = snapshot.billPeople.find(person => person.id === sourceId); return snapshot.bills.find(bill => bill.id === source?.billId)?.title }).filter(Boolean).join(', ')}</span>)}</span></label>}</>}
+        {groups.filter(item => item.personIds.length).length > 1 && <>
+          <Button disabled={save.isPending} variant="secondary" onClick={() => { setCombining(combining === key ? null : key); setCombineTarget(null) }}>Combine with…</Button>
+          {combining === key && <fieldset disabled={save.isPending} className="space-y-2 rounded-lg border border-border p-3">
+            <legend className="px-1 text-sm font-medium">Who should these bill entries belong to?</legend>
+            {groups.map((item, i) => i !== index && item.personIds.length > 0 && <label key={i} className="flex min-h-14 cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm">
+              <input type="radio" name={`combine-${key}`} checked={combineTarget === i} onChange={() => setCombineTarget(i)} className="mt-1" />
+              <span className="min-w-0"><span className="block font-medium">{item.name}</span><span className="mt-1 block text-xs text-foreground-muted">{item.personIds.map(sourceId => { const source = snapshot.billPeople.find(person => person.id === sourceId); return snapshot.bills.find(bill => bill.id === source?.billId)?.title }).filter(Boolean).join(', ')}</span></span>
+            </label>)}
+            <div className="flex gap-2"><Button variant="secondary" onClick={() => setCombining(null)}>Cancel</Button><Button disabled={combineTarget === null} onClick={() => { let next = groups; for (const personId of group.personIds) next = movePerson(next, personId, group.name, combineTarget!); setGroups(next); setCombining(null); change() }}>Combine people</Button></div>
+          </fieldset>}
+        </>}
       </section>
     })}
     {save.isError && <div role="alert" className="text-warning">{save.error instanceof ApiError && save.error.status === 409 ? 'This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster.' : errorText(save.error)}</div>}
-    {hasPeople && <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">{pendingQuestions.length > 0 && <p className="text-sm">Choose whether the suggested people are the same or different before saving.</p>}<Button className="w-full" disabled={save.isPending || rosterState === 'warn' || pendingQuestions.length > 0 || groups.some(group => group.personIds.length > 0 && !group.name.trim())} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Confirm people'}</Button></div>}
+    {hasPeople && <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">{pendingQuestions.length > 0 && <p className="text-sm">Choose whether the suggested people are the same or different before saving.</p>}{combining !== null && <p className="text-sm">Finish or cancel the combination above before saving.</p>}<Button className="w-full" disabled={save.isPending || combining !== null || rosterState === 'warn' || pendingQuestions.length > 0 || groups.some(group => group.personIds.length > 0 && !group.name.trim())} onClick={() => dirty ? save.mutate() : navigate(`/tab/${id}`)}>{save.isPending ? 'Saving…' : !dirty ? 'Back to Tab' : snapshot.billPeople.some(person => !person.tabPersonId) ? 'Confirm people' : 'Save changes'}</Button></div>}
   </main>
 }

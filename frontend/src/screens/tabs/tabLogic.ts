@@ -40,6 +40,7 @@ export function rosterDisposition(snapshotRevision: string, liveRevision: string
 }
 
 export function sameNameConfirmedGroups(groups: EditingGroup[], name: string): number[] {
-  const normalized = name.trim().toLocaleLowerCase()
-  return groups.flatMap((group, index) => group.origin === 'confirmed' && group.name.trim().toLocaleLowerCase() === normalized ? [index] : [])
+  const key = (value: string) => value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
+  const normalized = key(name)
+  return groups.flatMap((group, index) => group.origin === 'confirmed' && key(group.name) === normalized ? [index] : [])
 }

@@ -39,6 +39,7 @@ test('separating an appearance inserts the new person beside its source', () => 
 
 test('same-name candidates include existing canonical people without appearances', () => {
   assert.deepEqual(sameNameConfirmedGroups([{ origin: 'confirmed', id: 'x', name: 'Alex', personIds: [] }], 'alex'), [0])
+  assert.deepEqual(sameNameConfirmedGroups([{ origin: 'confirmed', id: 'x', name: 'É  Li', personIds: [] }], ' E\u0301 Li '), [0])
 })
 
 test('indexed history preserves forward entries and restores multi-step traversals', () => {
