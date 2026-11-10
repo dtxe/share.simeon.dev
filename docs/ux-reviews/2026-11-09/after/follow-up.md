@@ -73,6 +73,18 @@ Application revision for this pass: `a2ad9ef` (including `c00a05a`, `8332ffb`,
 
 ## Final verification
 
-A targeted follow-up by Sol is pending, specifically to re-check its reproduced
-blockers, draft navigation, review synchronization, and the new regression tests.
-No claim of final approval is made until that verification returns.
+**Sol closed the blocking verdict for the reviewed corrections.**
+[Verbatim verification report](reviews/sol-verification.md).
+
+It reran all **38 frontend tests**, test typecheck, production build and lint;
+replayed corrected F1/F2/F3 reproductions; checked two portion writes settling
+out of order; and inspected screenshots 25, 26, 28, 29 and 30. No remaining
+blockers were found in that targeted scope. It also verified that late scan
+failure after departure does not redirect back to the workspace.
+
+Final acceptance: the original high-priority findings and the subsequently
+reproduced state bugs are addressed. The non-blocking/deferred work above remains
+explicitly open. Opus/GLM's initial OK-with-notes reports and Sol's first BLOCK
+report are retained as history, not rewritten as unanimous final approval.
+This remains expert review plus local tests, not real-user research or a claim
+that live auth, successful LLM extraction or native-device testing occurred.

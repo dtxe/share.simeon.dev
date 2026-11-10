@@ -3,6 +3,10 @@
 Based on all three [reports](README.md#independent-review) and the
 [synthesis](synthesis.md). Applies to the existing workspace, not Tabs.
 
+**Status:** implemented, locally built/tested and independently re-reviewed.
+[Results, corrections and final verification](after/follow-up.md). The deferrals
+below remain explicit; nothing was pushed or deployed.
+
 ## Decisions
 
 1. **Explicit manual entry.** Add item is a form with labeled fields, Enter

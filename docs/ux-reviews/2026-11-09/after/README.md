@@ -140,6 +140,8 @@ Completed independent reviews:
 - [Sol](reviews/sol.md) — visual/source and reproductions; blocked on two P1 state bugs.
 - [GLM Latest](reviews/glm-latest.md) — text/source only; OK with notes.
 
-Sol's reproduced blockers were accepted despite the other verdicts. See the
-[corrective pass and final verification](follow-up.md); the reports above are
-preserved verbatim and do not constitute approval of later changes.
+Sol's reproduced blockers were accepted despite the other verdicts, fixed, and
+then [verified closed by Sol](reviews/sol-verification.md), with 38 frontend tests
+and additional isolated reproductions passing. See the
+[corrective pass and final disposition](follow-up.md). The first reports above
+are preserved verbatim and do not constitute approval of later changes.
