@@ -26,7 +26,7 @@ vi.mock('vaul', () => ({ Drawer: {
   Description: ({ children }: { children: ReactNode }) => <p>{children}</p>,
 } }))
 
-beforeEach(() => { state.me.hasPasskey = false })
+beforeEach(() => { state.me.hasPasskey = false; state.me.passkeysEnabled = false })
 function mount() {
   const client = new QueryClient()
   render(<QueryClientProvider client={client}><ProfileDrawer open onOpenChange={vi.fn()} /></QueryClientProvider>)
@@ -55,11 +55,22 @@ it('lets users cancel or choose recovery without logging out', async () => {
   expect(logout).not.toHaveBeenCalled()
 })
 
-it('recognizes a stored passkey independently of the feature toggle', async () => {
+it('recognizes an enabled stored passkey as recovery', async () => {
   state.me.hasPasskey = true
+  state.me.passkeysEnabled = true
   const logout = vi.spyOn(api, 'logout').mockResolvedValue(undefined)
   const user = mount()
   await user.click(screen.getByRole('button', { name: 'Log out' }))
   await waitFor(() => expect(logout).toHaveBeenCalledTimes(1))
   expect(screen.queryByText(/No email or passkey is linked/)).toBeNull()
+})
+
+it('warns accurately when a stored passkey cannot currently be used to sign in', async () => {
+  state.me.hasPasskey = true
+  const logout = vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+  const user = mount()
+  await user.click(screen.getByRole('button', { name: 'Log out' }))
+  expect(screen.getByRole('alert').textContent).toContain('Passkey sign-in is currently disabled')
+  expect(screen.getByRole('alert').textContent).not.toContain('No email or passkey is linked')
+  expect(logout).not.toHaveBeenCalled()
 })

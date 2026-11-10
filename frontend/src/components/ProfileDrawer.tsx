@@ -26,7 +26,7 @@ export function ProfileDrawer({
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const logoutPending = useRef(false)
-  const hasRecovery = !!(me?.hasEmail || me?.hasPasskey)
+  const hasRecovery = !!(me?.hasEmail || (me?.hasPasskey && me?.passkeysEnabled))
 
   // vaul's Drawer.Root doesn't remount on close/reopen — only the portal's
   // visibility toggles — so stage/email/code state must be reset explicitly
@@ -66,7 +66,7 @@ export function ProfileDrawer({
         <Drawer.Overlay className="fixed inset-0 bg-overlay" />
         <Drawer.Content className="fixed inset-x-0 bottom-0 rounded-t-2xl bg-surface p-6 pb-8">
           <Drawer.Title className="mb-2 text-base font-semibold">Your account</Drawer.Title>
-          <Drawer.Description className="mb-4 text-sm text-foreground-muted">Add an email or passkey to recover your bills on another device. No sign-up is required to split a bill.</Drawer.Description>
+          <Drawer.Description className="mb-4 text-sm text-foreground-muted">{me?.passkeysEnabled ? 'Add an email or passkey' : 'Add an email'} to recover your bills on another device. No sign-up is required to split a bill.</Drawer.Description>
 
           <div className="mb-4 flex flex-col gap-1 text-sm">
             <span>Email — {me?.email ?? 'not linked'}</span>
@@ -104,7 +104,9 @@ export function ProfileDrawer({
               )}
               {confirmLogout ? (
                 <div role="alert" className="rounded-lg border border-warning bg-warning-soft p-3 text-sm text-warning">
-                  <p>No email or passkey is linked. Logging out may permanently lose access to your saved bills. It does not delete the bills.</p>
+                  <p>{me?.hasPasskey
+                    ? 'Passkey sign-in is currently disabled. Add an email before logging out so you can recover your bills while it is unavailable.'
+                    : 'No email or passkey is linked. Logging out may permanently lose access to your saved bills. It does not delete the bills.'}</p>
                   <div className="mt-3 flex flex-col gap-2">
                     <Button onClick={() => { setConfirmLogout(false); auth.setStage('email') }}>Add email first</Button>
                     <Button variant="secondary" disabled={loggingOut} onClick={() => setConfirmLogout(false)}>Cancel</Button>

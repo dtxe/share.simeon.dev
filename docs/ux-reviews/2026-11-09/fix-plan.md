@@ -16,12 +16,15 @@ Based on all three [reports](README.md#independent-review) and the
    people, a total, complete assignments and reconciled amounts, checked in the
    UI and API. Existing public links are live views: if later editing makes them
    incomplete, prominently label their current result provisional as well.
+   Provide revoke-only access even for incomplete bills; revocation must not
+   force the owner to publish a replacement link.
    Remove the floating second-tap warning and bulk assignment surprise; keep
    per-item even splitting with clear scope.
 3. **Protect anonymous access.** Require an explicit warning/confirmation before
    logging out without email/passkey recovery, offering Add email and Cancel.
-   Do not claim that logout deletes bills or that a passkey becomes unusable
-   merely because registration is currently feature-disabled. Label account
+   Do not claim that logout deletes bills. Source verification shows the passkey
+   feature flag gates login as well as registration: warn distinctly when a
+   stored passkey is temporarily unavailable, not that none is linked. Label account
    fields, explain email verification and offer cancellation/error feedback.
 4. **Explain shares and reconcile money.** Both assignment views show Shares and
    resulting fractions, with contextual accessible names. Mirror backend
