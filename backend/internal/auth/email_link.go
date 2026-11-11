@@ -33,7 +33,7 @@ func (m *Manager) CreateEmailLinkTx(ctx context.Context, tx pgx.Tx, to, billID s
 	if billID != "" {
 		var id string
 		err := tx.QueryRow(ctx, `SELECT u.id::text FROM bill_sessions b JOIN users u ON u.id = b.owner_user_id
-   WHERE b.id = $1 AND b.expires_at > now() AND u.email IS NULL
+   WHERE b.id = $1 AND b.draft_expires_at > now() AND u.email IS NULL
    AND NOT EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = u.id)
    FOR UPDATE OF b, u`, billID).Scan(&id)
 		if err != nil {
@@ -79,7 +79,7 @@ func (m *Manager) RequestEmailLink(ctx context.Context, sender email.Sender, to,
    WHERE token_hash = $1 AND consumed_at IS NULL
    AND ((bill_id IS NULL AND draft_owner_user_id IS NULL) OR EXISTS (
     SELECT 1 FROM bill_sessions WHERE id = email_links.bill_id
-    AND expires_at > now() AND owner_user_id = email_links.draft_owner_user_id))`, hashToken(priorToken)).Scan(&to, &priorBill)
+    AND draft_expires_at > now() AND owner_user_id = email_links.draft_owner_user_id))`, hashToken(priorToken)).Scan(&to, &priorBill)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -161,7 +161,7 @@ func (m *Manager) VerifyEmailLink(ctx context.Context, w http.ResponseWriter, r 
 			return "", ErrEmailLinkInvalid
 		}
 		var exists string
-		if err = tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id = $1 AND expires_at > now() FOR UPDATE`, *draftID).Scan(&exists); errors.Is(err, pgx.ErrNoRows) {
+		if err = tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id = $1 AND draft_expires_at > now() FOR UPDATE`, *draftID).Scan(&exists); errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrEmailLinkInvalid
 		}
 		if err != nil {
@@ -197,6 +197,9 @@ func (m *Manager) VerifyEmailLink(ctx context.Context, w http.ResponseWriter, r 
 			if _, err = tx.Exec(ctx, `UPDATE bill_sessions SET owner_user_id = $1 WHERE owner_user_id = $2`, targetID, currentID); err != nil {
 				return "", err
 			}
+			if _, err = tx.Exec(ctx, `UPDATE tabs SET owner_user_id = $1 WHERE owner_user_id = $2`, targetID, currentID); err != nil {
+				return "", err
+			}
 			if _, err = tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, currentID); err != nil {
 				return "", err
 			}
@@ -221,7 +224,7 @@ func (m *Manager) VerifyEmailLink(ctx context.Context, w http.ResponseWriter, r 
 		if !owns {
 			return "", ErrEmailLinkInvalid
 		}
-		if _, err = tx.Exec(ctx, `UPDATE bill_sessions SET expires_at = now() + interval '60 days' WHERE id = $1`, *draftID); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE bill_sessions SET draft_expires_at = NULL WHERE id = $1`, *draftID); err != nil {
 			return "", err
 		}
 		billID = *draftID

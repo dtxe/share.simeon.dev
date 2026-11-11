@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Route, Router, Switch } from 'wouter'
 import userEvent from '@testing-library/user-event'
 import { memoryLocation } from 'wouter/memory-location'
-import { api, type SessionDetail } from '../lib/api'
+import { api, type SessionDetail, type TabDetail } from '../lib/api'
 import BillWorkspace from './BillWorkspace'
 
 vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
@@ -126,6 +126,40 @@ it('waits for total saves and invalidates cached server breakdowns before review
   finish()
   await waitFor(() => expect((screen.getByRole('button', { name: /Review split/ }) as HTMLButtonElement).disabled).toBe(false))
   expect(client.getQueryState(['breakdown', 'test'])?.isInvalidated).toBe(true)
+})
+
+it('keeps Tab context and waits for draft saves and refreshed source data before returning', async () => {
+  const tab: TabDetail = {
+    id: '11111111-1111-4111-8111-111111111111', title: 'Weekend', notes: null, revision: 'r1', createdAt: '', updatedAt: '', shareLinkExists: false, shareUrl: null,
+    bills: [{ id: 'test', title: 'Example', billDate: null, subtotalCents: 100, totalPaidCents: 100, allocatedCents: 100, allocationGapCents: 0, unassignedDishCount: 0, missingTotal: false }],
+    people: [], billPeople: [], suggestedPeople: [],
+    totals: { subtotalCents: 100, knownTotalPaidCents: 100, allocatedCents: 100, mappedCents: 100, pendingCents: 0, allocationGapCents: 0, missingTotalCount: 0, unassignedDishCount: 0, pendingPeopleCount: 0, complete: true },
+  }
+  vi.spyOn(api, 'getSession').mockResolvedValue(detail)
+  vi.spyOn(api, 'getTab').mockResolvedValue(tab)
+  let finish!: () => void
+  const update = vi.spyOn(api, 'updateSession').mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  const location = memoryLocation({ path: '/bill/test' })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><Router hook={location.hook} searchHook={() => '?tab=11111111-1111-4111-8111-111111111111&focus=total'}><Switch>
+    <Route path="/bill/:id"><BillWorkspace /></Route>
+    <Route path="/tab/:id">Tab destination</Route>
+  </Switch></Router></QueryClientProvider>)
+  const input = await screen.findByLabelText('Total paid, including tax and tip ($)')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Total paid' }).getAttribute('aria-expanded')).toBe('true'))
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Back to Tab' }) as HTMLButtonElement).disabled).toBe(false))
+  const user = userEvent.setup()
+  await user.clear(input)
+  await user.type(input, '2.00')
+  expect((screen.getByRole('button', { name: 'Back to Tab' }) as HTMLButtonElement).disabled).toBe(true)
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, session: { ...detail.session, totalPaidCents: 200 } })
+  fireEvent.blur(input)
+  await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith('test', { totalPaidCents: 200 }))
+  expect((screen.getByRole('button', { name: 'Saving changes…' }) as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => { finish() })
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Back to Tab' }) as HTMLButtonElement).disabled).toBe(false))
+  await user.click(screen.getByRole('button', { name: 'Back to Tab' }))
+  expect(screen.getByText('Tab destination')).toBeTruthy()
 })
 
 it('does not navigate back to a new bill when a scan finishes after leaving the workspace', async () => {

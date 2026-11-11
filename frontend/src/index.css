@@ -1,6 +1,9 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap');
 @import "tailwindcss";
 
+/* Keep keyboard-focused fields and action links above mobile sticky footers. */
+html { scroll-padding-bottom: 8rem; }
+
 :root {
   color-scheme: light;
   --theme-background: #faf9f7;

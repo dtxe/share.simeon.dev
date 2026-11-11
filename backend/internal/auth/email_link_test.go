@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -47,8 +48,12 @@ func emailLinkTestManager(t *testing.T) *Manager {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	for _, name := range []string{"0001_identity", "0002_bills", "0003_passkey_credential", "0015_email_links"} {
-		data, err := os.ReadFile("../db/migrations/" + name + ".up.sql")
+	migrations, err := filepath.Glob("../db/migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range migrations {
+		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +79,7 @@ func testEmailUser(t *testing.T, m *Manager, address string) string {
 func testEmailBill(t *testing.T, m *Manager, owner string) string {
 	t.Helper()
 	var id string
-	if err := m.pool.QueryRow(context.Background(), `INSERT INTO bill_sessions(owner_user_id) VALUES($1) RETURNING id::text`, owner).Scan(&id); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `INSERT INTO bill_sessions(owner_user_id,draft_expires_at) VALUES($1,now()+interval '7 days') RETURNING id::text`, owner).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -131,6 +136,13 @@ func TestEmailLinkAnonymousMergeDraftAndRotation(t *testing.T) {
 	unrelated := testEmailBill(t, m, temp)
 	browser := testEmailUser(t, m, "")
 	history := testEmailBill(t, m, browser)
+	var tab string
+	if err := m.pool.QueryRow(ctx, `INSERT INTO tabs(owner_user_id,title,share_token) VALUES($1,'Saved history','tv_preserved') RETURNING id::text`, browser).Scan(&tab); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.pool.Exec(ctx, `INSERT INTO tab_bills(tab_id,bill_id,sort_order) VALUES($1,$2,0)`, tab, history); err != nil {
+		t.Fatal(err)
+	}
 	token := testEmailLink(t, m, "OWNER@example.com", draft)
 	r, old := testEmailRequest(t, m, browser)
 	w := httptest.NewRecorder()
@@ -139,9 +151,13 @@ func TestEmailLinkAnonymousMergeDraftAndRotation(t *testing.T) {
 		t.Fatalf("redeem = %q, %v", bill, err)
 	}
 	assertEmailBillOwner(t, m, draft, target)
-	var expires time.Time
-	if err = m.pool.QueryRow(ctx, `SELECT expires_at FROM bill_sessions WHERE id=$1`, draft).Scan(&expires); err != nil || time.Until(expires) < 59*24*time.Hour {
-		t.Fatal("claimed draft retention not extended")
+	var permanent bool
+	if err = m.pool.QueryRow(ctx, `SELECT draft_expires_at IS NULL FROM bill_sessions WHERE id=$1`, draft).Scan(&permanent); err != nil || !permanent {
+		t.Fatal("claimed draft must become a permanent saved bill")
+	}
+	var tabOwner, shareToken, member string
+	if err = m.pool.QueryRow(ctx, `SELECT t.owner_user_id::text,t.share_token,b.bill_id::text FROM tabs t JOIN tab_bills b ON b.tab_id=t.id WHERE t.id=$1`, tab).Scan(&tabOwner, &shareToken, &member); err != nil || tabOwner != target || shareToken != "tv_preserved" || member != history {
+		t.Fatalf("saved Tab lost during email-link merge: owner=%s member=%s err=%v", tabOwner, member, err)
 	}
 	assertEmailBillOwner(t, m, unrelated, temp)
 	assertEmailBillOwner(t, m, history, target)
@@ -420,7 +436,7 @@ func TestEmailLinkRejectsMissingOrExpiredDraftWithoutBurningToken(t *testing.T) 
 			owner := testEmailUser(t, m, "")
 			draft := testEmailBill(t, m, owner)
 			token := testEmailLink(t, m, "target@example.com", draft)
-			query := `UPDATE bill_sessions SET expires_at=now()-interval '1 second' WHERE id=$1`
+			query := `UPDATE bill_sessions SET draft_expires_at=now()-interval '1 second' WHERE id=$1`
 			if action == "delete" {
 				query = `DELETE FROM bill_sessions WHERE id=$1`
 			}

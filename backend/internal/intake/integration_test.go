@@ -152,7 +152,7 @@ func TestIntakeIntegration(t *testing.T) {
 		if count(`SELECT count(*) FROM email_links`) != 1 || count(`SELECT count(*) FROM email_outbox WHERE state='delivered' AND token IS NULL`) != 1 {
 			t.Fatal("missing atomic link/outbox completion")
 		}
-		if count(`SELECT count(*) FROM bill_sessions WHERE expires_at<now()+interval '8 days'`) != 1 {
+		if count(`SELECT count(*) FROM bill_sessions WHERE draft_expires_at<now()+interval '8 days'`) != 1 {
 			t.Fatal("temporary draft not short-lived")
 		}
 	})
@@ -374,7 +374,7 @@ func TestIntakeIntegration(t *testing.T) {
 		}
 		admit(s)
 		run(s)
-		if calls.Load() != 1 || count(`SELECT count(*) FROM bill_sessions WHERE expires_at<now()+interval '8 days'`) != 1 {
+		if calls.Load() != 1 || count(`SELECT count(*) FROM bill_sessions WHERE draft_expires_at<now()+interval '8 days'`) != 1 {
 			t.Fatal("not processed or temporary preview draft expiry extended")
 		}
 	})
@@ -388,11 +388,11 @@ func TestIntakeIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exec(`WITH u AS(INSERT INTO users DEFAULT VALUES RETURNING id) UPDATE bill_sessions SET owner_user_id=u.id,expires_at=now()+interval '60 days' FROM u`)
+		exec(`WITH u AS(INSERT INTO users DEFAULT VALUES RETURNING id) UPDATE bill_sessions SET owner_user_id=u.id,draft_expires_at=NULL FROM u`)
 		if err = s.finalize(ctx, j); err != nil {
 			t.Fatal(err)
 		}
-		if count(`SELECT count(*) FROM email_links`) != 0 || count(`SELECT count(*) FROM email_intakes WHERE safe_reason='owner_changed' AND state='rejected'`) != 1 || count(`SELECT count(*) FROM bill_sessions WHERE expires_at>now()+interval '59 days'`) != 1 {
+		if count(`SELECT count(*) FROM email_links`) != 0 || count(`SELECT count(*) FROM email_intakes WHERE safe_reason='owner_changed' AND state='rejected'`) != 1 || count(`SELECT count(*) FROM bill_sessions WHERE draft_expires_at IS NULL`) != 1 {
 			t.Fatal("changed owner received private login or shortened expiry")
 		}
 	})
@@ -464,7 +464,7 @@ func TestIntakeIntegration(t *testing.T) {
 			t.Fatal("source/PII retention exceeded")
 		}
 	})
-	t.Run("raw extraction telemetry purged but accounting retained", func(t *testing.T) {
+	t.Run("raw extraction telemetry purged but claimed bill accounting retained", func(t *testing.T) {
 		reset()
 		sender := new(recordingSender)
 		var calls atomic.Int32
@@ -472,6 +472,9 @@ func TestIntakeIntegration(t *testing.T) {
 		admit(s)
 		run(s)
 		exec(`WITH r AS (INSERT INTO extraction_runs(session_id,strategy,status,max_calls,receipt_cap_cents,reserved_cents,attempt_count) SELECT bill_id,'baseline','success',1,2,2,1 FROM email_intakes RETURNING id) INSERT INTO extraction_attempts(run_id,provider,model,status,raw_response) SELECT id,'fake','fake','success',decode('abcd','hex') FROM r`)
+		// A redeemed bill is permanent. Expired unclaimed drafts, by contrast,
+		// are deleted with their bill-scoped telemetry by the retention sweep.
+		exec(`WITH u AS (INSERT INTO users(email) VALUES('claimed-telemetry@example.com') RETURNING id) UPDATE bill_sessions SET owner_user_id=u.id,draft_expires_at=NULL FROM u`)
 		exec(`UPDATE email_intakes SET created_at=now()-interval '8 days'`)
 		run(s)
 		if count(`SELECT count(*) FROM extraction_attempts WHERE raw_response IS NULL`) != 1 || count(`SELECT count(*) FROM extraction_runs`) != 1 {

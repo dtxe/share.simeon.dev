@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { useParams, useLocation } from 'wouter'
+import { Link, useParams, useLocation, useSearch } from 'wouter'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { Section } from '../components/ui/Section'
 import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
 import { ReceiptSection, type ReceiptStage } from '../sections/ReceiptSection'
 import { PeopleSection } from '../sections/PeopleSection'
 import { TotalPaidSection } from '../sections/TotalPaidSection'
@@ -14,6 +15,7 @@ import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type 
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
 import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
+import { readTabContext } from '../lib/tabContext'
 
 const EMPTY_PEOPLE: Person[] = []
 const EMPTY_DISHES: Dish[] = []
@@ -53,6 +55,9 @@ export default function BillWorkspace() {
   const qc = useQueryClient()
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const context = readTabContext(useSearch())
+  const { data: contextTab, isFetching: refreshingTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !!context.tabId && !!routeId })
+  const returnTab = contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null
   const ensure = useEnsureSession(routeId)
   const [writeCount, setWriteCount] = useState(0)
   const [totalHasDraft, setTotalHasDraft] = useState(false)
@@ -100,6 +105,7 @@ export default function BillWorkspace() {
     return Promise.all([
       qc.invalidateQueries({ queryKey: ['session', id] }),
       qc.invalidateQueries({ queryKey: ['breakdown', id] }),
+      qc.invalidateQueries({ queryKey: ['tabs'] }),
     ])
   }
 
@@ -145,9 +151,10 @@ export default function BillWorkspace() {
     const firstIncomplete = (initialDraft.name || initialDraft.priceDollars) || (dishes.length > 0 && people.length === 0)
       ? 'receipt'
       : SECTION_ORDER.find((id) => !complete[id]) ?? 'assign'
+    const focus = context.focus === 'assign' && !complete.people ? 'people' : context.focus
     setOpen((prev) => {
       const next = { ...prev }
-      for (const id of SECTION_ORDER) next[id] = id === firstIncomplete
+      for (const id of SECTION_ORDER) next[id] = id === (focus ?? firstIncomplete)
       return next
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -310,7 +317,7 @@ export default function BillWorkspace() {
   if (isAuthError(error)) return <NotAuthorized />
 
   const assignedCount = dishes.length - unassigned.length
-  const saving = writeCount > 0 || pendingPortions > 0 || isFetching
+  const saving = writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
   const reviewHint = receiptBusy ? 'Wait for the receipt scan to finish.'
     : receiptHasDraft ? 'Add or discard the pending item before review.'
     : totalHasDraft ? 'Save or discard the edited total before review.'
@@ -321,14 +328,22 @@ export default function BillWorkspace() {
     : unassigned.length > 0 ? 'Assign every item before sharing.'
     : session?.totalPaidCents == null ? 'Enter the total paid before sharing.'
     : 'Ready to review your split.'
+  const returnBlocked = receiptBusy || receiptHasDraft || totalHasDraft || saving
+  const sourceBill = returnTab?.bills.find(bill => bill.id === routeId)
+  const returnedIssueResolved = !returnBlocked && !!sourceBill && complete.receipt && complete.people && complete.total && complete.assign && sourceBill.allocationGapCents === 0
 
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-40">
       <AppHeader />
 
+      {returnTab && <section className="space-y-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
+        <div className="flex flex-wrap items-center gap-2"><span>Fixing for</span><strong>{returnTab.title}</strong>{returnedIssueResolved && <Badge tone="positive">Bill ready</Badge>}</div>
+        <p>{returnedIssueResolved ? 'This bill’s shares are ready. Return to see the updated Tab.' : context.focus === 'total' ? 'Enter the bill’s full total so its shares can be included in the Tab.' : 'Finish this bill’s details, then return to the Tab to see the updated shares.'}</p>
+        <Link href={`/tab/${returnTab.id}`} aria-disabled={returnBlocked} onClick={event => { if (returnBlocked) event.preventDefault() }} className="inline-flex min-h-11 items-center text-primary underline">{saving ? 'Saving changes…' : 'Back to Tab'}</Link>
+      </section>}
       <div>
-        <h1 className="text-sm font-medium">The bill</h1>
-        <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>
+        <h1 className="text-base font-semibold">{session?.title ?? session?.restaurantName ?? 'The bill'}</h1>
+        {!returnTab && <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>}
       </div>
 
       <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">
@@ -379,13 +394,7 @@ export default function BillWorkspace() {
         onToggle={() => toggleSection('total')}
         complete={complete.total}
         summary={
-          session?.totalPaidCents != null
-            ? `${formatCents(session.totalPaidCents)}${
-                session.subtotalCents > 0
-                  ? ` (${session.totalPaidCents - session.subtotalCents >= 0 ? '+' : ''}${(((session.totalPaidCents - session.subtotalCents) / session.subtotalCents) * 100).toFixed(1)}%)`
-                  : ''
-              } incl. tax and tip`
-            : undefined
+          session?.totalPaidCents != null ? <span className="font-receipt">{formatCents(session.totalPaidCents)}</span> : undefined
         }
       >
         <TotalPaidSection
@@ -402,8 +411,8 @@ export default function BillWorkspace() {
         open={open.assign}
         onToggle={() => toggleSection('assign')}
         complete={complete.assign}
-        summary={complete.assign ? 'All assigned' : undefined}
-        warn={!complete.assign && dishes.length > 0 ? <span className="text-warning">{unassigned.length} unassigned</span> : undefined}
+        summary={complete.assign ? <Badge tone="positive">All assigned</Badge> : undefined}
+        warn={!complete.assign && dishes.length > 0 ? <Badge tone="attention">{unassigned.length} to assign</Badge> : undefined}
       >
         <AssignSection
           people={people}
@@ -422,9 +431,9 @@ export default function BillWorkspace() {
           <span className="shrink-0 font-receipt text-xs text-foreground-muted">
             {dishes.length > 0 ? `${assignedCount}/${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
           </span>
-          <Button aria-describedby="review-prerequisite" disabled={receiptBusy || receiptHasDraft || totalHasDraft || saving || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+          {returnTab ? <Button aria-describedby="review-prerequisite" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={returnBlocked} onClick={() => { if (!returnBlocked) navigate(`/tab/${returnTab.id}`) }}>{saving ? 'Saving changes…' : 'Back to Tab'}</Button> : <Button aria-describedby="review-prerequisite" disabled={receiptBusy || receiptHasDraft || totalHasDraft || saving || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
             {unassigned.length > 0 && dishes.length > 0 && people.length > 0 ? 'Preview incomplete' : 'Review split'}
-          </Button>
+          </Button>}
         </div>
       </div>
     </div>

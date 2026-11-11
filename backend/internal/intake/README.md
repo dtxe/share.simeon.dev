@@ -21,7 +21,7 @@ Integration surface:
   auth's 20-minute one-use **account login** link and queues its reply. Ingestion
   never attaches email, merges users, creates sessions, or creates public tokens.
   Auth redemption must require explicit confirmation and extend the redeemed bill
-  to the normal 60-day lifecycle.
+  to permanent owner-managed storage. Only unclaimed drafts have a seven-day `draft_expires_at` deadline; ordinary and redeemed bills do not expire.
 
 ## Provider contract and conservative policy
 

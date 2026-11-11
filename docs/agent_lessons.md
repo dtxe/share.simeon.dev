@@ -43,6 +43,12 @@ Unconventional, easy-to-miss things future work on this repo should know. Ordina
 - **Creating a bill does not mean the workspace has navigated to its ID yet.** During a first scan, update both the visible new-bill flow and the cached ID flow; disable competing edits while extraction can replace items. Keyed `/` → `/bill/:id` remounts also lose local drafts/focus unless transferred before navigation. Late async completion must not redirect an already departed screen.
 - **Session data and calculated breakdowns are separate React Query caches.** Invalidate both after edits, count all pending portion mutations, and wait through writes/refetches before enabling Review. Otherwise a fast tap can fetch pre-write amounts and strand the result in a false incomplete state.
 
+### Tabs: navigation and identity boundaries
+
+- Wouter can briefly return `params === null` to a mounted route adapter during browser traversal before the Switch unmounts it. Guard the adapter instead of asserting `params!`; accepting a multi-entry Back otherwise crashed the entire React root. `frontend/tests/tabRoutes.test.ts` exercises the actual adapters in this transient state.
+- Do not protect dirty editors by pushing same-URL sentinel entries: that truncates Forward history and fails multi-entry Back cancellation. The app stamps SPA history entries and restores the actual traversal delta on cancellation. Older unstamped same-document entries without the browser Navigation API cannot be reliably guarded; actual document unloads still use `beforeunload`.
+- Clearing a TanStack QueryClient does not neutralize running mutation callbacks: an optimistic rollback can repopulate the cleared cache after logout. Replace the client on identity changes, reject obsolete responses by identity generation, and suppress unmounted/old-owner editor callbacks.
+
 ## Testing
 
 - **Rate-limit/spend-cap tests that hit real Redis can pollute the exact keys the live dev server is using**, if the key is date-based (`rl:llm_spend:{utc-date}`) rather than test-scoped. A test pushed the real daily LLM-spend counter past its cap mid-session, and the live `/extract` endpoint started 503ing for an unrelated reason. Either give test keys their own namespace/prefix or have the test clean up its own delta via `t.Cleanup` (what we did here) — don't assume "it's just a test" means it can't affect the running app when both share one Redis instance.
@@ -71,7 +77,7 @@ Done since first written: daily cleanup job (`internal/cleanup`, wired into `mai
 - Receipt storage is no longer local-disk-only: production defaults to a private OVH S3 bucket, while `RECEIPT_STORAGE=local` remains an explicit selectable mode. Keep the local uploads volume available during the migration review window because new S3 objects cannot be recovered by simply switching back to local mode.
 - `receipt-migrate migrate --dry-run` intentionally skips the mutating canary preflight; run `preflight` separately. A normal `migrate` runs preflight and full verification, while `verify` compares every DB-referenced local/S3 object by SHA-256. Conflicts and unverifiable existing objects stop the command rather than overwriting them.
 - Do not interpolate a presigned S3 URI from a response header into Caddy's `rewrite`: the query string is dropped or component-escaped, invalidating SigV4 and turning every private object fetch into a 403. Production sends receipt URLs through the normal backend proxy instead; Go authorizes the owner session or view token before streaming the private S3 object.
-- Receipt deletion is an outbox, not a best-effort side effect. Expiry, replacement, compression races, and upload compensation enqueue paths; cleanup claims rows, retries failures with backoff, and acknowledges only successful object deletion.
+- Receipt deletion is an outbox, not a best-effort side effect. Bill deletion, replacement, compression races, and upload compensation enqueue paths; cleanup claims rows, retries failures with backoff, and acknowledges only successful object deletion.
 
 ## Docker secrets
 

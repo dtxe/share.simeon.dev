@@ -1,0 +1,106 @@
+import type { ReactNode } from 'react'
+import { Link } from 'wouter'
+import { ArrowRight, CheckCircle2, ChevronDown, ListChecks } from 'lucide-react'
+import { Button } from '../../components/ui/Button'
+import { Badge } from '../../components/ui/Badge'
+import type { TabTotals } from '../../lib/api'
+import { card, errorText } from './tabStyles'
+import { formatCents } from '../../lib/split'
+import { billFixHref, billIssues, knownPersonAmount, plural, totalExclusionCopy, type DisplayBill } from './tabPresentation'
+
+export function LoadingError({ error, retry }: { error: unknown; retry: () => void }) {
+  return <main className="mx-auto max-w-md p-6">{error ? <><p role="alert">{errorText(error)}</p><Button variant="secondary" onClick={retry}>Try again</Button></> : <p>Loading Tab…</p>}</main>
+}
+
+export function PersonMoney({ amount, provisional = false }: { amount: number | null; provisional?: boolean }) {
+  return <span className="flex shrink-0 flex-col items-end gap-1">
+    {amount === null
+      ? <Badge aria-label="Amount not entered: the bill has no total">Amount not entered</Badge>
+      : <span className="font-receipt tabular-nums">{formatCents(amount)}</span>}
+    {amount !== null && provisional && <Badge tone="attention">So far</Badge>}
+  </span>
+}
+
+export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: DisplayBill[] }) {
+  if (!bills.length) return null
+  const exclusions = totalExclusionCopy(bills)
+  const amount = knownPersonAmount(totals.allocatedCents, bills)
+  return <section className={`${card} space-y-3`} aria-label="Tab total">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-sm text-foreground-muted">People’s total</span>
+      <Badge tone={totals.complete ? 'positive' : 'attention'}>
+        {totals.complete && <CheckCircle2 size={12} aria-hidden="true" />}
+        {totals.complete ? 'All bills included' : 'So far'}
+      </Badge>
+    </div>
+    <p className="font-receipt text-2xl font-semibold tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</p>
+    {exclusions && <p className="text-sm text-foreground-muted">{exclusions}</p>}
+  </section>
+}
+
+export function TabCalculationDetails({ totals }: { totals: TabTotals }) {
+  return <details className="border-t border-dashed border-border pt-2 text-sm">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-foreground-muted [&::-webkit-details-marker]:hidden">
+        How totals add up <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <dl className="space-y-2 pb-1">
+        <div className="flex justify-between gap-3"><dt>Bill totals entered</dt><dd className="font-receipt">{formatCents(totals.knownTotalPaidCents)}</dd></div>
+        <div className="flex justify-between gap-3"><dt>Shares shown below</dt><dd className="font-receipt">{formatCents(totals.allocatedCents)}</dd></div>
+        {totals.allocationGapCents !== 0 && <div className="flex justify-between gap-3"><dt>{totals.allocationGapCents > 0 ? 'Still to split' : 'Shares above bill totals'}</dt><dd className="font-receipt">{formatCents(Math.abs(totals.allocationGapCents))}</dd></div>}
+        {totals.pendingCents !== 0 && <div><div className="flex justify-between gap-3"><dt>Shown as separate people</dt><dd className="font-receipt">{formatCents(totals.pendingCents)}</dd></div><p className="mt-1 text-xs text-foreground-muted">Included above, but the person still needs to be confirmed.</p></div>}
+      </dl>
+    </details>
+}
+
+export function TabIssues({ totals, bills, tabId, onReviewPeople }: {
+  totals: TabTotals
+  bills: DisplayBill[]
+  tabId?: string
+  onReviewPeople?: () => void
+}) {
+  const issues = bills.flatMap(bill => billIssues(bill).map(issue => ({ bill, issue })))
+  if (!tabId || (!issues.length && !totals.pendingPeopleCount)) return null
+  return <section className={`${card} space-y-3`} aria-label="Details to finish">
+    <h2 className="flex items-center gap-2 font-semibold"><ListChecks size={17} aria-hidden="true" />To finish</h2>
+    {issues.map(({ bill, issue }) => <div key={`${bill.id ?? bill.key}-${issue.kind}`} className="border-t border-border pt-3 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0"><strong className="block">{bill.title}</strong><Badge tone="attention" className="mt-1">{issue.badge}</Badge></div>
+        {bill.id && <Link href={billFixHref(bill.id, tabId, issue.section)} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-primary underline">{issue.action}<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> for {bill.title}</span></Link>}
+      </div>
+      <details className="mt-1 text-xs text-foreground-muted"><summary className="flex min-h-9 cursor-pointer items-center">Why this matters</summary><p className="pb-2">{issue.explanation}</p></details>
+    </div>)}
+    {totals.pendingPeopleCount > 0 && <div className="flex items-center justify-between gap-3 border-t border-border pt-3 text-sm">
+      <div className="min-w-0"><strong className="block">People</strong><Badge tone="attention" className="mt-1">{plural(totals.pendingPeopleCount, 'person', 'people')} to confirm</Badge></div>
+      {onReviewPeople && <Button variant="ghost" className="shrink-0 px-2 underline" onClick={onReviewPeople}>{totals.pendingPeopleCount === 1 ? 'Confirm person' : 'Review people'}</Button>}
+    </div>}
+  </section>
+}
+
+export function BillStatus({ bill, owner, tabId }: { bill: DisplayBill; owner: boolean; tabId?: string }) {
+  const issues = billIssues(bill)
+  return <div className={`${card} space-y-2`}>
+    <div className="flex items-start justify-between gap-3"><strong className="min-w-0 break-words">{bill.title}</strong><PersonMoney amount={bill.missingTotal ? null : bill.totalPaidCents} /></div>
+    {bill.billDate && <p className="text-xs text-foreground-muted">{new Date(bill.billDate).toLocaleDateString()}</p>}
+    {issues.length > 0 && <div className="flex flex-wrap gap-1.5">{issues.map(issue => <Badge tone="attention" key={issue.kind}>{issue.badge}</Badge>)}</div>}
+    {owner && bill.id && (issues.length && tabId
+      ? <Link href={billFixHref(bill.id, tabId, issues[0].section)} className="inline-flex min-h-11 items-center gap-2 text-sm text-primary underline">{issues[0].action}<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> for {bill.title}</span></Link>
+      : <Link href={`/bill/${bill.id}/settle`} className="inline-flex min-h-11 items-center gap-2 text-sm text-primary">View bill<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> {bill.title}</span></Link>)}
+  </div>
+}
+
+export function TabPersonCard({ name, amount, billCount, provisional, children }: {
+  name: string
+  amount: number | null
+  billCount: number
+  provisional: boolean
+  children: ReactNode
+}) {
+  return <details className="group rounded-xl border border-border bg-surface px-4">
+    <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 py-3 [&::-webkit-details-marker]:hidden">
+      <div className="min-w-0 flex-1"><span className="block break-words font-medium">{name}</span><Badge className="mt-1">{plural(billCount, 'bill')}</Badge></div>
+      <PersonMoney amount={amount} provisional={provisional} />
+      <ChevronDown size={17} aria-hidden="true" className="shrink-0 text-foreground-muted transition-transform group-open:rotate-180" />
+    </summary>
+    <div className="border-t border-dashed border-border pb-2">{children}</div>
+  </details>
+}

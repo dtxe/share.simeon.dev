@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Drawer } from 'vaul'
-import { Check, Copy, RefreshCw } from 'lucide-react'
+import { Check, ChevronDown, Copy, Link2, Link2Off, Share2, X } from 'lucide-react'
 import { Button } from './ui/Button'
 
 export function ShareLinkDrawer({
   open, onOpenChange, shareUrl, shareLinkExists, shareLinkAvailable,
-  rotateConfirm, onRotateConfirmChange, onRotate, rotating, onRevoke, revoking, error,
+  rotateConfirm, onRotateConfirmChange, onRotate, rotating, revoking = false,
+  title = 'Share this split', disclosure, onRevoke, onCreate, error,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -16,72 +17,76 @@ export function ShareLinkDrawer({
   onRotateConfirmChange: (confirm: boolean) => void
   onRotate: () => void
   rotating: boolean
-  onRevoke: () => void
-  revoking: boolean
-  error: string | null
+  revoking?: boolean
+  title?: string
+  disclosure?: string
+  onRevoke?: () => void
+  onCreate?: () => void
+  error?: string | null
 }) {
+  const busy = rotating || revoking
   const [copied, setCopied] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
-  useEffect(() => { if (open) { setCopied(false); setActionError(null) } }, [open])
+  const [feedback, setFeedback] = useState('')
+  const [revokeConfirm, setRevokeConfirm] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    setCopied(false)
+    setFeedback('')
+    setRevokeConfirm(false)
+    onRotateConfirmChange(false)
+  }, [open, onRotateConfirmChange])
 
   async function copy() {
     if (!shareUrl) return
     try {
       await navigator.clipboard.writeText(shareUrl)
-      setActionError(null)
       setCopied(true)
-    } catch { setActionError('Could not copy the link. Try using Share instead.') }
+      setFeedback('Link copied.')
+    } catch { setFeedback('Could not copy. Select the link below and copy it manually.') }
   }
-  async function nativeShare() {
+  async function send() {
     if (!shareUrl) return
-    try { await navigator.share({ url: shareUrl }) } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) setActionError('Could not share the link. Try copying it instead.')
+    try {
+      await navigator.share({ url: shareUrl, title, text: 'Here are the bill shares.' })
+      setFeedback('Share sheet completed.')
+    } catch (cause) {
+      setFeedback(cause instanceof Error && cause.name === 'AbortError' ? 'Sharing cancelled.' : 'Could not open sharing. Use Copy link instead.')
     }
   }
 
-  return (
-    <Drawer.Root open={open} onOpenChange={onOpenChange}>
-      <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 bg-overlay" />
-        <Drawer.Content className="fixed inset-x-0 bottom-0 rounded-t-2xl bg-surface p-6 pb-8">
-          <Drawer.Title className="mb-2 text-base font-semibold">Share this split</Drawer.Title>
-          <Drawer.Description className="mb-4 text-sm text-foreground-muted">
-            Anyone with this link can view everyone's names, amounts, item breakdowns, notes and any receipt photo. They cannot edit the bill.
-          </Drawer.Description>
-          {shareUrl && shareLinkAvailable ? (
-            <>
-              <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-receipt text-sm">{shareUrl}</span>
-                <button type="button" onClick={() => void copy()} aria-label={copied ? 'Link copied' : 'Copy link'} className="flex h-11 w-11 shrink-0 items-center justify-center">
-                  {copied ? <Check size={18} className="text-primary" /> : <Copy size={18} />}
-                </button>
-              </div>
-              {typeof navigator.share === 'function' && (
-                <Button onClick={() => void nativeShare()} className="mt-3 w-full">Share…</Button>
-              )}
-            </>
-          ) : shareLinkExists ? (
-            <p className="text-sm text-foreground-muted">An older link exists but cannot be displayed. Generating a new link invalidates the old one.</p>
-          ) : <p className="text-sm text-foreground-muted">Generating link…</p>}
-
-          {shareLinkExists && (rotateConfirm ? (
-            <div className="mt-4 rounded-lg border border-warning bg-warning-soft p-3 text-sm text-warning">
-              <p>This invalidates <strong>all previously shared URLs</strong>. Continue?</p>
-              <div className="mt-3 flex gap-2">
-                <Button variant="secondary" disabled={rotating} onClick={() => onRotateConfirmChange(false)}>Cancel</Button>
-                <Button disabled={rotating} onClick={onRotate}>{rotating ? 'Generating…' : 'Generate new link'}</Button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-4 flex flex-col gap-2">
-              <Button variant="secondary" disabled={revoking} onClick={() => onRotateConfirmChange(true)}><RefreshCw size={16} /> Revoke and regenerate link</Button>
-              <Button variant="destructive" disabled={revoking || rotating} onClick={onRevoke}>{revoking ? 'Revoking…' : 'Revoke link without replacing'}</Button>
-              <p className="text-xs text-foreground-muted">Revoking stops all existing URLs from working. Your bill stays saved.</p>
-            </div>
-          ))}
-          {(error || actionError) && <p role="alert" className="mt-3 text-sm text-danger">{error || actionError}</p>}
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
-  )
+  return <Drawer.Root open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
+    <Drawer.Portal>
+      <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
+      <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[90dvh] max-w-md overflow-y-auto rounded-t-2xl bg-surface p-5 pb-8">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <Drawer.Title className="text-lg font-semibold">{title}</Drawer.Title>
+          <Button variant="ghost" disabled={busy} aria-label="Close sharing" onClick={() => onOpenChange(false)}><X size={18} aria-hidden="true" /></Button>
+        </div>
+        <Drawer.Description className="mb-4 text-sm text-foreground-muted">{disclosure ?? "Anyone with this link can view everyone's names, amounts, item breakdowns, notes and any receipt photo. They cannot edit the bill."}</Drawer.Description>
+        {error && <p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
+        {feedback && <p role="status" className="mb-3 text-sm">{feedback}</p>}
+        {shareUrl && shareLinkAvailable ? <div className="space-y-3">
+          <Button className="w-full" disabled={busy} onClick={() => void copy()}>{copied ? <Check size={17} aria-hidden="true" /> : <Copy size={17} aria-hidden="true" />}{copied ? 'Copied' : 'Copy link'}</Button>
+          {typeof navigator.share === 'function' && <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void send()}><Share2 size={17} aria-hidden="true" />Send…</Button>}
+          <label className="block text-xs text-foreground-muted">Share link<input aria-label="Share link" readOnly value={shareUrl} onFocus={event => event.target.select()} className="mt-1 min-h-11 w-full rounded-lg border border-border bg-background px-3 font-receipt text-xs text-foreground" /></label>
+        </div> : <div className="space-y-3 text-sm">
+          <p>{rotating ? 'Retrieving link…' : shareLinkExists ? 'A link exists, but it cannot be retrieved here.' : 'No link has been created yet.'}</p>
+          {onCreate && <Button className="w-full" disabled={busy} onClick={onCreate}><Link2 size={17} aria-hidden="true" />{rotating ? 'Preparing link…' : shareLinkExists ? 'Retrieve existing link' : 'Create link'}</Button>}
+        </div>}
+        {shareLinkExists && <details className="group mt-4 border-t border-border pt-2">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm text-foreground-muted [&::-webkit-details-marker]:hidden">Manage link access<ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
+          <div className="space-y-3 pt-2">
+            {rotateConfirm ? <div className="space-y-3 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm">
+              <p>Replace this link? The old link will stop working for everyone.</p>
+              <div className="flex gap-2"><Button variant="secondary" disabled={busy} onClick={() => onRotateConfirmChange(false)}>Cancel</Button><Button disabled={busy} onClick={onRotate}>Replace link</Button></div>
+            </div> : <Button variant="secondary" className="w-full" disabled={busy} onClick={() => { setRevokeConfirm(false); onRotateConfirmChange(true) }}><Link2 size={16} aria-hidden="true" />Replace link</Button>}
+            {onRevoke && (revokeConfirm ? <div className="space-y-3 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm">
+              <p>Turn off this link? It will stop working. You can create a different link later.</p>
+              <div className="flex gap-2"><Button variant="secondary" disabled={busy} onClick={() => setRevokeConfirm(false)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => { onRevoke(); setRevokeConfirm(false) }}>{revoking ? 'Turning off…' : 'Turn off link'}</Button></div>
+            </div> : <Button variant="destructive" className="w-full" disabled={busy} onClick={() => { onRotateConfirmChange(false); setRevokeConfirm(true) }}><Link2Off size={16} aria-hidden="true" />Turn off link</Button>)}
+          </div>
+        </details>}
+      </Drawer.Content>
+    </Drawer.Portal>
+  </Drawer.Root>
 }

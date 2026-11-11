@@ -23,7 +23,6 @@ func (f *fakeCleanupStore) DeleteExpiredOTPCodes(context.Context) (int64, error)
 func (f *fakeCleanupStore) DeleteExpiredWebauthnCeremonies(context.Context) (int64, error) {
 	return 0, nil
 }
-func (f *fakeCleanupStore) DeleteExpiredBillSessions(context.Context) (int64, error) { return 0, nil }
 func (f *fakeCleanupStore) CleanupEmailIntakes(context.Context) error {
 	f.emailSweep = true
 	return nil

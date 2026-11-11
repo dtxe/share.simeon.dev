@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'wouter'
-import { History, User } from 'lucide-react'
+import { ReceiptText, User } from 'lucide-react'
 import { ProfileDrawer } from './ProfileDrawer'
 
 export function AppHeader() {
@@ -13,16 +13,16 @@ export function AppHeader() {
       <div className="flex items-center gap-1">
         <Link
           href="/history"
-          aria-label="History"
-          className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-surface-hover"
+          aria-label="Bills and Tabs"
+          className="flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm hover:bg-surface-hover"
         >
-          <History size={20} />
+          <ReceiptText size={18} aria-hidden="true" /><span>Bills &amp; Tabs</span>
         </Link>
         <button
           type="button"
           aria-label="Profile"
           onClick={() => setProfileOpen(true)}
-          className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-surface-hover"
+          className="flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-surface-hover"
         >
           <User size={20} />
         </button>

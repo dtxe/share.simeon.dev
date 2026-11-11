@@ -124,7 +124,7 @@ Tracks progress against the approved plan (`docs/plan.md` is the original; `docs
   - **process note**: `docker compose build <service>` retags the shared `<project>-<service>:latest` image (`share-<service>` as of the Cher→Share rename) regardless of which target you build, so testing the prod target this way temporarily overwrites the tag the running dev container was built from. Restored both by rebuilding through `docker compose up -d --build` (which uses the dev override again) immediately after the prod-image tests.
 - [x] distroless/non-root backend prod image — built and run standalone against the compose network, confirmed `/healthz` → 200
 - [x] docker secrets wiring — `docker-compose.yml` now has a top-level `secrets:` block (`postgres_password`, `llm_api_key`, `smtp_pass`, `s3_credentials`, files under gitignored `./secrets/`), mounted into both `postgres` (native `POSTGRES_PASSWORD_FILE`) and `backend` (including `/run/secrets/s3_credentials`). Since compose can't assemble `DATABASE_URL` from a secret file itself, `internal/config` grew `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD[_FILE]`/`DB_NAME` fields and builds the DSN from parts when `DATABASE_URL` isn't set directly. Verified live: `docker compose up -d --build backend postgres redis`, backend connected via the secret-derived DSN, `/healthz` → `ok`, `/api/me` → real JSON. See `docs/agent_lessons.md` for the "don't set both `POSTGRES_PASSWORD` and `POSTGRES_PASSWORD_FILE`" gotcha.
-- [x] Daily cleanup job (`internal/cleanup`, hourly sweep) — expired sessions, otp_codes, webauthn_ceremonies, and stale bill_sessions, with receipt paths durably queued and retried through `receipt_deletion_queue`; confirmed live in the running dev stack, it actually cleaned up 2 expired OTP codes and 1 stale WebAuthn ceremony left over from earlier manual testing
+- [x] Daily cleanup job (`internal/cleanup`, hourly sweep) — expired sessions, otp_codes, and webauthn_ceremonies, with receipt paths durably queued and retried through `receipt_deletion_queue`; confirmed live in the running dev stack, it actually cleaned up 2 expired OTP codes and 1 stale WebAuthn ceremony left over from earlier manual testing
 
 ## 14. Receipt S3 migration and cutover operations
 - [x] S3 storage backend with private virtual-hosted OVH configuration, short internal presigning, fixed-host Caddy proxy, and sensitive-header/referrer stripping — implemented in `b4bfd20` and `3469d3a`
@@ -148,6 +148,30 @@ Tracks progress against the approved plan (`docs/plan.md` is the original; `docs
 - [ ] Confirm hosted Forward Email payload/delivery and the selected production SMTP
   relay end to end after operator-approved provider/DNS configuration and deployment;
   local fake-boundary and headed-browser tests do not claim hosted delivery
+
+## 16. Saved, editable, shareable Tabs
+- [x] History Bills/Tabs navigation, multi-bill creation, saved Tab discovery, explicit people matching with server-generated suggestions, metadata and membership editing, empty Tab states.
+- [x] Integer-cent aggregation of each bill's backend split result in a consistent snapshot; missing totals, signed allocation gaps and pending people remain visible instead of being redistributed or treated as final.
+- [x] Independent live public Tab links with get-or-create, confirmed rotation/revocation, polling, minimal public DTOs and no underlying bill access.
+- [x] Both account merge paths preserve Tabs and share tokens; source-session revocation remains intact. Identity changes replace the frontend query client and reject obsolete responses.
+- [x] Bill expiry removed globally (migration 0017); explicit owner bill deletion queues receipts atomically and cascades Tab memberships. Authentication/OTP/WebAuthn expiry and receipt replacement/outbox processing remain.
+- [x] Go suite and vet passed against isolated Postgres/Redis; race tests passed for API/auth/store/cleanup/split. Migration 0017 up/down/up preserved a historical bill and receipt pointer.
+- [x] Six frontend behavioral tests, production build and zero-warning lint passed. Tests cover matching, indexed history, identity-response races, editor completion, roster refresh and transient unmatched routes.
+- [x] Headed browser at 390×844: create/match exact totals, source-edit public polling, cookie-less public payload/privacy, stale-roster 409/reload, missing-total membership, notes, rotation/revocation of cached views, cancelled Back/Forward with retained drafts, accepted multi-entry Back, disabled controls during delayed save, bill deletion updating Tabs, empty Tab deletion preserving bills, logout clearing both owner lists.
+- [x] Opus reviewed plan/UX; Sol and GLM reviewed plan and implementation checkpoints. Review findings were corrected and re-reviewed; the browser-found transient-route crash has a regression test and passed the final targeted Sol review.
+
+See `docs/tabs-plan.md` for scope/contracts and `docs/design_decisions.md` for retention/identity/public-sharing rationale. No production deployment is part of this work.
+
+## 17. Screenshot-driven Tabs UX remediation
+- [x] Fresh headed-browser exercise with before/after screenshots; independent Opus 5.5 and Kimi reviews, followed by remediation re-checks.
+- [x] Guided browse → selection → naming → people-check flow; whole-row bill selection; named person cards with explicit separation, renaming and combination choices.
+- [x] Focused person confirmation without auto-confirming other pending entries; unknown amounts distinguished from genuine zero; precise total-exclusion captions.
+- [x] Separate edit mode with only Cancel/Save, draft-preserving conflict recovery, context-preserving bill fixes, write-pending guards and retryable total entry.
+- [x] Separate status/count pills with no app-generated parenthetical qualifiers; no broad public may-change/live-update notices. Local facts and compact owner tasks remain.
+- [x] Explicit sharing and copy feedback; advanced link controls disclosed on demand; content revisions unaffected by share-link operations.
+- [x] 27 frontend tests, build/lint, full Go tests/vet and race checks passed. Backend regressions cover concurrent resolutions, exact mapping preservation, whitespace names and post-revocation content saves.
+
+Representative screenshots and the final interaction rules are in `docs/reviews/tabs-ui/README.md`.
 
 ## Final verification pass
 - [x] `docker compose up` full flow, zero login: create bill → receipt → extract → assign → breakdown → share link → incognito view — done live via curl (backend) and a real browser (frontend, agent-browser at 390×844); extract confirmed to fail gracefully (no `FIREWORKS_API_KEY` configured) rather than crash

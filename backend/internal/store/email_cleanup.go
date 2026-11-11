@@ -12,9 +12,12 @@ func (s *Store) CleanupEmailIntakes(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 	statements := []string{
-		// Preview/extraction can refresh a normal bill to 60 days before a
-		// crash. Clamp still-unclaimed drafts even when workers are disabled.
-		`UPDATE bill_sessions b SET expires_at=LEAST(b.expires_at,i.created_at+interval '7 days') FROM email_intakes i WHERE b.id=i.bill_id AND b.owner_user_id=i.temporary_owner_id AND b.expires_at>i.created_at+interval '7 days'`,
+		// Saved bills never expire. Bound only private, still-unclaimed intake
+		// drafts, including jobs interrupted before their normal finalization.
+		`UPDATE bill_sessions b SET draft_expires_at=LEAST(b.draft_expires_at,i.created_at+interval '7 days') FROM email_intakes i WHERE b.id=i.bill_id AND b.owner_user_id=i.temporary_owner_id AND (b.draft_expires_at IS NULL OR b.draft_expires_at>i.created_at+interval '7 days')`,
+		`UPDATE bill_sessions b SET draft_expires_at=NULL FROM email_intakes i WHERE b.id=i.bill_id AND b.owner_user_id<>i.temporary_owner_id AND b.draft_expires_at IS NOT NULL`,
+		`INSERT INTO receipt_deletion_queue(path) SELECT b.receipt_image_path FROM bill_sessions b JOIN email_intakes i ON b.id=i.bill_id WHERE b.owner_user_id=i.temporary_owner_id AND b.draft_expires_at<=now() AND b.receipt_image_path IS NOT NULL ON CONFLICT(path) DO NOTHING`,
+		`DELETE FROM bill_sessions b USING email_intakes i WHERE b.id=i.bill_id AND b.owner_user_id=i.temporary_owner_id AND b.draft_expires_at<=now()`,
 		`UPDATE email_outbox SET state='expired',token=NULL,terminal_at=now(),lease_token=NULL,lease_until=NULL WHERE state IN ('queued','sending') AND link_expires_at<=now()`,
 		`UPDATE email_intakes SET state='rejected',safe_reason='abandoned',terminal_at=now(),lease_token=NULL,lease_until=NULL WHERE state IN ('queued','processing') AND created_at<now()-interval '7 days'`,
 		`UPDATE email_intakes SET source_text='',source_data=NULL,source_mime='',sender='',recipient='',message_id='' WHERE source_expires_at<=now() AND state IN ('finished','rejected') AND (source_data IS NOT NULL OR source_text<>'' OR sender<>'' OR recipient<>'')`,

@@ -131,7 +131,7 @@ Retention is automatic:
 - Deduplication tombstones are retained for 30 days.
 - Unclaimed drafts expire seven days after intake, even when interrupted receipt
   processing temporarily extended their bill expiry. Redeemed bills receive the
-  normal 60-day lifecycle. Unused temporary owners and sign-in rows older than
+  normal indefinite, owner-managed lifecycle. Only still-unclaimed private drafts have a seven-day `draft_expires_at` deadline; redemption clears that deadline. Unused temporary owners and sign-in rows older than
   seven days are pruned; recent expired links remain available for safe recovery.
 - Intake extraction raw-response bytes are cleared after seven days; cost/attempt
   accounting remains. Associated receipt images follow bill deletion through the

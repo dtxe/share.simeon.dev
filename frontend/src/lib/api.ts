@@ -1,3 +1,4 @@
+import { advanceIdentity, identityGeneration } from './identity.ts'
 import type {
   AuthenticationResponseJSON,
   PublicKeyCredentialCreationOptionsJSON,
@@ -56,6 +57,31 @@ export interface SessionDetail {
   portions: Portion[]
 }
 
+export interface TabTotals {
+  subtotalCents: number; knownTotalPaidCents: number; allocatedCents: number; mappedCents: number
+  pendingCents: number; allocationGapCents: number; missingTotalCount: number
+  unassignedDishCount: number; pendingPeopleCount: number; complete: boolean
+}
+export interface TabBill {
+  id: string; title: string; billDate: string | null; subtotalCents: number; totalPaidCents: number | null
+  allocatedCents: number; allocationGapCents: number; unassignedDishCount: number; missingTotal: boolean
+}
+export interface TabListItem { id: string; title: string; billCount: number; createdAt: string; updatedAt: string }
+export interface TabDetail {
+  id: string; title: string; notes: string | null; revision: string; createdAt: string; updatedAt: string
+  shareLinkExists: boolean; shareUrl: string | null; bills: TabBill[]
+  people: { id: string; name: string; owedCents: number; contributions: { billId: string; owedCents: number }[] }[]
+  billPeople: { id: string; billId: string; name: string; tabPersonId: string | null; owedCents: number }[]
+  suggestedPeople: { name: string; personIds: string[] }[]; totals: TabTotals
+}
+export interface PublicTabView {
+  title: string; notes: string | null; totals: TabTotals
+  bills: (Omit<TabBill, 'id'> & { key: string })[]
+  people: { key: string; name: string; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
+}
+export type TabGroup = { id?: string; name: string; personIds: string[] }
+type ShareResponse = { viewToken: string | null; shareUrl: string | null; shareLinkExists: boolean; shareLinkAvailable: boolean }
+
 class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -87,14 +113,17 @@ function enc(segment: string): string {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
+  const generation = identityGeneration()
+  const identityRequest = path === '/auth/otp/verify' || path === '/auth/email-link/verify' || path === '/auth/logout' || path.startsWith('/auth/passkey/login/verify')
   const csrfHeaders = method === 'GET' || method === 'HEAD' ? {} : CSRF_HEADERS
   const res = await fetch(`/api${path}`, {
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...csrfHeaders, ...init?.headers },
     ...init,
   })
+  if (!identityRequest && generation !== identityGeneration()) throw new Error('Identity changed')
   if (!res.ok) {
-    let message = `request failed (${res.status})`
+    let message = `Request failed: HTTP ${res.status}`
     try {
       const body = await res.json()
       if (body?.error) message = body.error
@@ -103,13 +132,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, message)
   }
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (identityRequest) {
+      advanceIdentity()
+      window.dispatchEvent(new Event('share:identity-changed'))
+    } else if (/^\/(sessions|people|dishes|portions)(\/|$)/.test(path)) {
+      window.dispatchEvent(new Event('share:bill-changed'))
+    }
+  }
   if (res.status === 204 || res.headers.get('content-length') === '0') {
     return undefined as T
   }
-  return res.json() as Promise<T>
+  const result = await res.json() as T
+  if (!identityRequest && generation !== identityGeneration()) throw new Error('Identity changed')
+  return result
 }
 
 export const api = {
+  getTabs: () => request<TabListItem[]>('/me/tabs'),
+  getTab: (id: string) => request<TabDetail>(`/tabs/${enc(id)}`),
+  createTab: (title: string, billIds: string[]) => request<TabDetail>('/tabs', { method: 'POST', body: JSON.stringify({ title, billIds }) }),
+  updateTab: (id: string, patch: { revision: string; title?: string; notes?: string; billIds?: string[] }) => request<TabDetail>(`/tabs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  saveTabPeople: (id: string, revision: string, people: TabGroup[]) => request<TabDetail>(`/tabs/${enc(id)}/people`, { method: 'PUT', body: JSON.stringify({ revision, people }) }),
+  resolveTabPerson: (id: string, input: { revision: string; personId: string; tabPersonId?: string; name?: string }) =>
+    request<TabDetail>(`/tabs/${enc(id)}/people/resolve`, { method: 'POST', body: JSON.stringify(input) }),
+  deleteTab: (id: string) => request<void>(`/tabs/${enc(id)}`, { method: 'DELETE' }),
+  shareTab: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share`, { method: 'POST' }),
+  rotateTabShare: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share/rotate`, { method: 'POST' }),
+  revokeTabShare: (id: string) => request<void>(`/tabs/${enc(id)}/share`, { method: 'DELETE' }),
+  getPublicTab: (token: string) => request<PublicTabView>(`/tab-view/${enc(token)}`, { credentials: 'omit' }),
+  deleteSession: (id: string) => request<void>(`/sessions/${enc(id)}`, { method: 'DELETE' }),
   getMe: () => request<{ email: string | null; hasEmail: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),
   getMyBills: () => request<SessionSummary[]>('/me/bills'),
 
@@ -178,8 +230,9 @@ export const api = {
       } catch {
         // ignore non-JSON error bodies
       }
-      throw new ApiError(res.status, message || `Upload failed (HTTP ${res.status}).`)
+      throw new ApiError(res.status, message || `Upload failed: HTTP ${res.status}.`)
     }
+    window.dispatchEvent(new Event('share:bill-changed'))
   },
   receiptUrl: (sessionId: string) => `/api/sessions/${enc(sessionId)}/receipt`,
 

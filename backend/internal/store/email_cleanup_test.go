@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"share/backend/internal/db"
 )
@@ -23,7 +22,7 @@ func TestEmailRetentionClampsInterruptedDraftWithoutRunningWorkers(t *testing.T)
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	var temporary, claimedOwner, draft, claimed, intakeID, oldLink, recentLink string
+	var temporary, claimedOwner, draft, claimed, ordinary, receipt, intakeID, oldLink, recentLink string
 	for _, id := range []*string{&temporary, &claimedOwner} {
 		if err := pool.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id::text`).Scan(id); err != nil {
 			t.Fatal(err)
@@ -33,9 +32,15 @@ func TestEmailRetentionClampsInterruptedDraftWithoutRunningWorkers(t *testing.T)
 		id    *string
 		owner string
 	}{{&draft, temporary}, {&claimed, claimedOwner}} {
-		if err := pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,expires_at) VALUES($1,now()+interval '60 days') RETURNING id::text`, bill.owner).Scan(bill.id); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,draft_expires_at) VALUES($1,now()+interval '60 days') RETURNING id::text`, bill.owner).Scan(bill.id); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := pool.QueryRow(ctx, `UPDATE bill_sessions SET receipt_image_path=gen_random_uuid()::text WHERE id=$1 RETURNING receipt_image_path`, draft).Scan(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,created_at) VALUES($1,now()-interval '10 years') RETURNING id::text`, temporary).Scan(&ordinary); err != nil {
+		t.Fatal(err)
 	}
 	for _, bill := range []string{draft, claimed} {
 		if err := pool.QueryRow(ctx, `INSERT INTO email_intakes(dedupe_key,payload_digest,sender_key,source_text,state,bill_id,temporary_owner_id,created_at,source_expires_at)
@@ -56,17 +61,16 @@ func TestEmailRetentionClampsInterruptedDraftWithoutRunningWorkers(t *testing.T)
 	if err := New(pool).CleanupEmailIntakes(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var draftExpiry, claimedExpiry time.Time
-	for _, bill := range []struct {
-		id     string
-		expiry *time.Time
-	}{{draft, &draftExpiry}, {claimed, &claimedExpiry}} {
-		if err := pool.QueryRow(ctx, `SELECT expires_at FROM bill_sessions WHERE id=$1`, bill.id).Scan(bill.expiry); err != nil {
-			t.Fatal(err)
-		}
+	var drafts, claimedPermanent, ordinaryPermanent, queued int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM bill_sessions WHERE id=$1),
+		(SELECT count(*) FROM bill_sessions WHERE id=$2 AND draft_expires_at IS NULL),
+		(SELECT count(*) FROM bill_sessions WHERE id=$3 AND draft_expires_at IS NULL),
+		(SELECT count(*) FROM receipt_deletion_queue WHERE path=$4)`, draft, claimed, ordinary, receipt).Scan(&drafts, &claimedPermanent, &ordinaryPermanent, &queued); err != nil {
+		t.Fatal(err)
 	}
-	if !draftExpiry.Before(time.Now()) || !claimedExpiry.After(time.Now().Add(59*24*time.Hour)) {
-		t.Fatalf("draft expiry=%s claimed expiry=%s", draftExpiry, claimedExpiry)
+	if drafts != 0 || claimedPermanent != 1 || ordinaryPermanent != 1 || queued != 1 {
+		t.Fatalf("expired drafts=%d claimed=%d ordinary=%d receipt queued=%d", drafts, claimedPermanent, ordinaryPermanent, queued)
 	}
 	var state, source string
 	if err := pool.QueryRow(ctx, `SELECT state,source_text FROM email_intakes WHERE id=$1`, intakeID).Scan(&state, &source); err != nil || state != "rejected" || source != "" {

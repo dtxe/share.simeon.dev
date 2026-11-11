@@ -1,5 +1,5 @@
 // Package cleanup runs a periodic sweep of expired sessions, OTP codes,
-// WebAuthn ceremonies, and stale bills — including processing receipt objects
+// WebAuthn ceremonies, including processing receipt objects
 // through the durable deletion queue.
 package cleanup
 
@@ -19,7 +19,6 @@ type cleanupStore interface {
 	DeleteExpiredSessions(context.Context) (int64, error)
 	DeleteExpiredOTPCodes(context.Context) (int64, error)
 	DeleteExpiredWebauthnCeremonies(context.Context) (int64, error)
-	DeleteExpiredBillSessions(context.Context) (int64, error)
 	CleanupEmailIntakes(context.Context) error
 	ClaimReceiptDeletions(context.Context, int) ([]store.ReceiptDeletion, error)
 	AckReceiptDeletion(context.Context, int64) error
@@ -60,12 +59,6 @@ func sweep(ctx context.Context, s cleanupStore, rs receipts.ReceiptStorage) {
 		log.Printf("cleanup: removed %d expired webauthn ceremonies", n)
 	}
 
-	n, err := s.DeleteExpiredBillSessions(ctx)
-	if err != nil {
-		log.Printf("cleanup: bill sessions: %v", err)
-	} else if n > 0 {
-		log.Printf("cleanup: removed %d expired bill sessions", n)
-	}
 	if err := s.CleanupEmailIntakes(ctx); err != nil {
 		log.Printf("cleanup: email intake retention failed")
 	}

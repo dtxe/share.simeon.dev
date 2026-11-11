@@ -58,10 +58,19 @@ func (m *Manager) AttachEmailOrMerge(ctx context.Context, currentUserID, email s
 		return currentUserID, nil
 	}
 
+	// Lock both ownership rows in a consistent order. Tab creation and membership
+	// changes must take this same lock before checking bill ownership.
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, currentUserID, existingID); err != nil {
+		return "", err
+	}
+
 	// Collision: fold currentUserID into existingID. Sessions are not moved
 	// — DELETE FROM users cascades and kills currentUserID's session(s), so
 	// the pre-auth token is dead once this returns.
 	if _, err := tx.Exec(ctx, `UPDATE bill_sessions SET owner_user_id = $1 WHERE owner_user_id = $2`, existingID, currentUserID); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tabs SET owner_user_id = $1 WHERE owner_user_id = $2`, existingID, currentUserID); err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE webauthn_credentials SET user_id = $1 WHERE user_id = $2`, existingID, currentUserID); err != nil {
@@ -93,6 +102,11 @@ func (m *Manager) MergeAnonymousInto(ctx context.Context, sourceUserID, targetUs
 	}
 	defer tx.Rollback(ctx)
 
+	// Lock before checking anonymity, and in the same order as email merges.
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, sourceUserID, targetUserID); err != nil {
+		return false, err
+	}
+
 	var sourceIsAnonymous bool
 	if err := tx.QueryRow(ctx, `
 		SELECT email IS NULL
@@ -109,10 +123,10 @@ func (m *Manager) MergeAnonymousInto(ctx context.Context, sourceUserID, targetUs
 		return false, tx.Commit(ctx)
 	}
 
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, targetUserID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE bill_sessions SET owner_user_id = $1 WHERE owner_user_id = $2`, targetUserID, sourceUserID); err != nil {
 		return false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE bill_sessions SET owner_user_id = $1 WHERE owner_user_id = $2`, targetUserID, sourceUserID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE tabs SET owner_user_id = $1 WHERE owner_user_id = $2`, targetUserID, sourceUserID); err != nil {
 		return false, err
 	}
 	// Sessions are not moved — DELETE FROM users cascades and kills

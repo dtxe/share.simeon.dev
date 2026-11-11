@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useParams, useLocation } from 'wouter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useActiveOwner } from '../hooks/useActiveOwner'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { PersonBreakdownCard } from '../components/PersonBreakdownCard'
@@ -21,6 +22,7 @@ export default function SettleScreen() {
   const { id } = useParams<{ id: string }>()
   const [, navigate] = useLocation()
   const qc = useQueryClient()
+  const active = useActiveOwner()
 
   const { data, error } = useQuery({ queryKey: ['session', id], queryFn: () => api.getSession(id!), enabled: !!id })
   const { data: breakdown, error: breakdownError, isFetching: calculating } = useQuery({ queryKey: ['breakdown', id], queryFn: () => api.getBreakdown(id!), enabled: !!id })
@@ -70,6 +72,11 @@ export default function SettleScreen() {
   function confirmRevoke() {
     if (window.confirm('Revoke the share link? All existing public URLs will stop working. Your bill stays saved.')) revokeShare.mutate()
   }
+
+  const deleteBill = useMutation({
+    mutationFn: () => api.deleteSession(id!),
+    onSuccess: () => { if (!active()) return; void qc.invalidateQueries({ queryKey: ['myBills'] }); navigate('/history') },
+  })
 
   const updateTitle = useMutation({
     mutationFn: (title: string) => api.updateSession(id!, { title }),
@@ -172,6 +179,9 @@ export default function SettleScreen() {
         </div>
       )}
 
+      <button type="button" className="self-start text-sm text-warning" onClick={() => { if (window.confirm('Delete this bill and its receipt? This removes the bill from all Tabs.')) deleteBill.mutate() }}>Delete bill</button>
+      {deleteBill.isError && <p role="alert">Could not delete this bill: {deleteBill.error.message}</p>}
+
       {shareLinkExists && !readiness.canShare && <Button variant="destructive" disabled={revokeShare.isPending} onClick={confirmRevoke}>Revoke existing share link</Button>}
       <p className="text-xs text-foreground-muted">{calculating ? 'Updating amounts…' : !readiness.canShare ? 'Sharing is unavailable until this split is complete.' : 'Anyone with a share link can view names, amounts, item details, notes and any receipt photo.'}</p>
 
@@ -195,7 +205,7 @@ export default function SettleScreen() {
         shareLinkAvailable={shareLinkAvailable}
         rotateConfirm={rotateConfirm} onRotateConfirmChange={setRotateConfirm}
         onRotate={() => rotateShare.mutate()} rotating={rotateShare.isPending}
-        onRevoke={confirmRevoke} revoking={revokeShare.isPending} error={shareError} />
+        onRevoke={() => revokeShare.mutate()} revoking={revokeShare.isPending} error={shareError} />
     </div>
   )
 }

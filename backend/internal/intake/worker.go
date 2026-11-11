@@ -49,7 +49,7 @@ func (s *Service) claimIntake(ctx context.Context) (*job, error) {
 		if err = tx.QueryRow(ctx, `INSERT INTO users DEFAULT VALUES RETURNING id::text`).Scan(&j.ownerID); err != nil {
 			return nil, err
 		}
-		if err = tx.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,title,expires_at) VALUES($1,'Emailed receipt',now()+interval '7 days') RETURNING id::text`, j.ownerID).Scan(&j.billID); err != nil {
+		if err = tx.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,title,draft_expires_at) VALUES($1,'Emailed receipt',now()+interval '7 days') RETURNING id::text`, j.ownerID).Scan(&j.billID); err != nil {
 			return nil, err
 		}
 	} else if j.billID != "" {
@@ -145,7 +145,7 @@ func (s *Service) finalize(ctx context.Context, j *job) error {
 	}
 	// Receipt persistence/compression can refresh the normal bill lifetime.
 	// Until explicit link redemption this remains a seven-day private draft.
-	tag, err := tx.Exec(ctx, `UPDATE bill_sessions SET expires_at=now()+interval '7 days' WHERE id=$1 AND owner_user_id=(SELECT temporary_owner_id FROM email_intakes WHERE id=$2)`, billID, j.id)
+	tag, err := tx.Exec(ctx, `UPDATE bill_sessions SET draft_expires_at=now()+interval '7 days' WHERE id=$1 AND owner_user_id=(SELECT temporary_owner_id FROM email_intakes WHERE id=$2)`, billID, j.id)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import { Avatar } from '../components/ui/Avatar'
 import { Stepper } from '../components/ui/Stepper'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
 import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
 
 type Mode = 'item' | 'person'
 
@@ -55,7 +56,7 @@ export function AssignSection({
         value={mode}
         onChange={setMode}
         options={[
-          { value: 'item', label: unassigned.size > 0 ? `By item (${unassigned.size} unassigned)` : 'By item' },
+          { value: 'item', label: <span className="inline-flex items-center gap-2">By item{unassigned.size > 0 && <Badge tone={mode === 'item' ? 'inverse' : 'attention'}>{unassigned.size} left</Badge>}</span> },
           { value: 'person', label: 'By person' },
         ]}
       />
@@ -79,7 +80,7 @@ export function AssignSection({
                 >
                   <span className="flex items-center gap-2">
                     <span>{d.name}</span>
-                    {total <= 0 && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs text-warning">unassigned</span>}
+                    {total <= 0 && <Badge tone="attention">Needs assigning</Badge>}
                   </span>
                   <span className="flex items-center gap-2">
                     {assignees.length > 0 && (

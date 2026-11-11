@@ -138,6 +138,26 @@ func (s *Store) GetSession(ctx context.Context, id, ownerUserID string) (*BillSe
 	return &b, nil
 }
 
+// DeleteSession deletes an owned bill and durably queues its receipt atomically.
+func (s *Store) DeleteSession(ctx context.Context, id, ownerID string) error {
+	var deleted int
+	err := s.Pool.QueryRow(ctx, `WITH deleted AS (
+		DELETE FROM bill_sessions WHERE id = $1 AND owner_user_id = $2
+		RETURNING receipt_image_path
+	), queued AS (
+		INSERT INTO receipt_deletion_queue (path)
+		SELECT receipt_image_path FROM deleted WHERE receipt_image_path IS NOT NULL
+		ON CONFLICT (path) DO NOTHING
+	) SELECT count(*) FROM deleted`, id, ownerID).Scan(&deleted)
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 type SessionPatch struct {
 	Title          *string
 	Notes          *string
@@ -146,8 +166,7 @@ type SessionPatch struct {
 	TotalPaidCents *int64
 }
 
-// UpdateSession applies whichever fields are non-nil in patch. Bumps
-// expires_at back out to 60 days from now on every mutation.
+// UpdateSession applies whichever fields are non-nil in patch.
 func (s *Store) UpdateSession(ctx context.Context, id, ownerUserID string, patch SessionPatch) error {
 	if patch.Notes != nil {
 		notes := strings.TrimSpace(*patch.Notes)
@@ -160,8 +179,7 @@ func (s *Store) UpdateSession(ctx context.Context, id, ownerUserID string, patch
 		    restaurant_name = COALESCE($5, restaurant_name),
 		    bill_date = COALESCE($6, bill_date),
 		    total_paid_cents = COALESCE($7, total_paid_cents),
-		    updated_at = now(),
-		    expires_at = now() + interval '60 days'
+		    updated_at = now()
 		WHERE id = $1 AND owner_user_id = $2
 	`, id, ownerUserID, patch.Title, patch.Notes, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
 	if err != nil {
@@ -194,8 +212,7 @@ func (s *Store) SetReceiptImagePath(ctx context.Context, id, ownerUserID, path s
 		UPDATE bill_sessions
 		SET receipt_image_path = $3,
 		    receipt_image_compressed = false,
-		    updated_at = now(),
-		    expires_at = now() + interval '60 days'
+		    updated_at = now()
 		WHERE id = $1 AND owner_user_id = $2
 	`, id, ownerUserID, path)
 	if err != nil {
@@ -799,23 +816,6 @@ func (s *Store) DeleteExpiredWebauthnCeremonies(ctx context.Context) (int64, err
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
-}
-
-// DeleteExpiredBillSessions removes stale bills and durably queues their
-// receipt paths in the same transaction.
-func (s *Store) DeleteExpiredBillSessions(ctx context.Context) (int64, error) {
-	var count int64
-	err := s.Pool.QueryRow(ctx, `WITH deleted AS (
-		DELETE FROM bill_sessions
-		WHERE expires_at < now()
-		RETURNING receipt_image_path
-	), queued AS (
-		INSERT INTO receipt_deletion_queue (path)
-		SELECT receipt_image_path FROM deleted WHERE receipt_image_path IS NOT NULL
-		ON CONFLICT (path) DO NOTHING
-	)
-	SELECT count(*) FROM deleted`).Scan(&count)
-	return count, err
 }
 
 type ReceiptDeletion struct {

@@ -32,7 +32,7 @@ func (s *Store) ApplyExtractedReceipt(ctx context.Context, sessionID, ownerUserI
 		}
 		subtotal += d.UnitPriceCents
 	}
-	_, err = tx.Exec(ctx, `UPDATE bill_sessions SET subtotal_cents=$2, restaurant_name=COALESCE($3,restaurant_name), bill_date=COALESCE($4,bill_date),total_paid_cents=COALESCE(total_paid_cents,$5),updated_at=now(),expires_at=now()+interval '60 days' WHERE id=$1`, sessionID, subtotal, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
+	_, err = tx.Exec(ctx, `UPDATE bill_sessions SET subtotal_cents=$2, restaurant_name=COALESCE($3,restaurant_name), bill_date=COALESCE($4,bill_date),total_paid_cents=COALESCE(total_paid_cents,$5),updated_at=now() WHERE id=$1`, sessionID, subtotal, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
 	if err != nil {
 		return err
 	}
