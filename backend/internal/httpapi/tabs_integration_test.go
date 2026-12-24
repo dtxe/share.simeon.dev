@@ -224,7 +224,8 @@ func TestTabsAPI(t *testing.T) {
 		if err := json.Unmarshal(call("POST", url+"/share", ownerToken, nil, 200).Body.Bytes(), &link); err != nil {
 			t.Fatal(err)
 		}
-		public := call("GET", "/api/tab-view/"+link.Token, "", nil, 200).Body.String()
+		publicPath := "/api/tab-view/" + link.Token
+		public := call("GET", publicPath, "", nil, 200).Body.String()
 		for _, private := range []string{alice, bob, bills[0], tab.Payments[0].ID, "payments", "payerId", "fromId", "toId"} {
 			if strings.Contains(public, private) {
 				t.Fatalf("public leak: %s", public)
@@ -240,15 +241,37 @@ func TestTabsAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 		guestPath := "/api/tab-edit/" + strings.TrimPrefix(guestLink.URL, cfg.PublicBaseURL+"/edit/")
-		guest := call("GET", guestPath, "", nil, 200).Body.String()
-		if strings.Contains(guest, `"payments"`) || strings.Contains(guest, tab.Payments[0].ID) || !strings.Contains(guest, `"balanceCents":31`) {
-			t.Fatal("guest payment projection", guest)
+		checkHistory := func() {
+			t.Helper()
+			for _, path := range []string{publicPath, guestPath} {
+				body := call("GET", path, "", nil, 200).Body.Bytes()
+				var view struct {
+					History []sharedTabPayment `json:"paymentHistory"`
+				}
+				if err := json.Unmarshal(body, &view); err != nil || view.History == nil || len(view.History) != len(tab.Payments) {
+					t.Fatalf("unexpected history: %s", body)
+				}
+				for i, p := range tab.Payments {
+					entry := view.History[i]
+					if entry.FromName != "Bob" || entry.ToName != "Alice" || entry.Amount != p.Amount || !entry.Created.Equal(p.Created) {
+						t.Fatalf("unexpected payment: %+v", entry)
+					}
+					if bytes.Contains(body, []byte(p.ID)) || bytes.Contains(body, []byte(`"payments"`)) {
+						t.Fatalf("owner payment data exposed: %s", body)
+					}
+				}
+			}
+		}
+		checkHistory()
+		if guest := call("GET", guestPath, "", nil, 200).Body.String(); !strings.Contains(guest, `"balanceCents":31`) {
+			t.Fatal("guest balance", guest)
 		}
 		for key, value := range map[string]any{"payment": part, "payer": payer(bills[0], bob), "removePaymentId": tab.Payments[0].ID} {
 			call("PATCH", guestPath, "", map[string]any{"revision": tab.Revision, key: value}, 400)
 		}
 		patch("payment", tabPaymentInput{bob, alice, 31}, 200)
 		check(0)
+		checkHistory()
 		patch("removePaymentId", tab.Payments[0].ID, 200)
 		check(31)
 		patch("payer", payer(bills[0], ""), 200)
@@ -263,6 +286,30 @@ func TestTabsAPI(t *testing.T) {
 		if len(tab.People) != 2 || len(tab.Payments) != 1 {
 			t.Fatal("lost payment after removing bills")
 		}
+		checkHistory()
+
+		// Bob has no remaining bill. Giving Alice the same name must not
+		// renumber either participant when the public roster hides Bob.
+		patch("billIds", bills[1:2], 200)
+		read(call("PUT", url+"/people", ownerToken, map[string]any{"revision": tab.Revision, "people": []any{
+			map[string]any{"id": alice, "name": "Bob", "personIds": people[2:]},
+		}}, 200))
+		patch("payer", payer(bills[1], alice), 200)
+		public = call("GET", publicPath, "", nil, 200).Body.String()
+		guest := call("GET", guestPath, "", nil, 200).Body.String()
+		for _, body := range []string{public, guest} {
+			if !strings.Contains(body, `"fromName":"Bob · #2"`) || !strings.Contains(body, `"toName":"Bob · #1"`) {
+				t.Fatalf("ambiguous payment: %s", body)
+			}
+		}
+		if !strings.Contains(public, `"name":"Bob · #1"`) || strings.Contains(public, `"name":"Bob · #2"`) || !strings.Contains(public, `"payerName":"Bob · #1"`) {
+			t.Fatalf("inconsistent public labels: %s", public)
+		}
+		if !strings.Contains(guest, `"displayName":"Bob · #1"`) || !strings.Contains(guest, `"displayName":"Bob · #2"`) {
+			t.Fatalf("inconsistent guest labels: %s", guest)
+		}
+		patch("removePaymentId", tab.Payments[0].ID, 200)
+		checkHistory()
 		call("DELETE", url, ownerToken, nil, 204)
 	})
 	// Explicitly grouping two people from one bill combines its contribution.

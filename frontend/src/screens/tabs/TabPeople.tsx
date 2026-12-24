@@ -34,7 +34,7 @@ export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initi
   const [combining, setCombining] = useState<string | null>(null)
   const [combineTarget, setCombineTarget] = useState<number | null>(null)
   useUnsavedWarning(dirty || combining !== null)
-  const save = useMutation({
+  const save = useMutation<GuestTabDetail | TabDetail>({
     mutationFn: () => {
       const people = groups.filter(group => group.personIds.length).map(({ id: groupId, name, personIds }) => ({ id: groupId, name: name.trim(), personIds }))
       return guestToken ? guestApi(guestToken).saveTabPeople(snapshot.revision, people) : api.saveTabPeople(id, snapshot.revision, people)

@@ -144,9 +144,19 @@ func (s *Server) writeTabDetail(w http.ResponseWriter, r *http.Request, d *tabDe
 		writeJSON(w, 200, d)
 		return
 	}
+	// Keep editable names separate from the labels shown in the summary.
+	type guestPerson struct {
+		tabPerson
+		DisplayName string `json:"displayName"`
+	}
+	names := d.sharedNames()
+	people := make([]guestPerson, len(d.People))
+	for i, p := range d.People {
+		people[i] = guestPerson{p, names[p.ID]}
+	}
 	writeJSON(w, 200, map[string]any{
 		"agentEnabled": d.AgentEnabled, "id": d.ID, "title": d.Title, "notes": d.Notes, "revision": d.Revision,
-		"bills": d.Bills, "people": d.People, "billPeople": d.BillPeople,
-		"suggestedPeople": d.Suggestions, "totals": d.Totals,
+		"bills": d.Bills, "people": people, "billPeople": d.BillPeople,
+		"suggestedPeople": d.Suggestions, "totals": d.Totals, "paymentHistory": d.sharedPayments(names),
 	})
 }

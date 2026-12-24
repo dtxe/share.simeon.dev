@@ -117,7 +117,9 @@ export interface TabDetail {
   billPeople: { id: string; billId: string; name: string; tabPersonId: string | null; owedCents: number }[]
   suggestedPeople: { name: string; personIds: string[] }[]; totals: TabTotals
 }
+export type SharedTabPayment = { fromName: string; toName: string; amountCents: number; createdAt: string }
 export interface PublicTabView {
+  paymentHistory: SharedTabPayment[]
   title: string; notes: string | null; totals: TabTotals
   bills: (Omit<TabBill, 'id' | 'payerId'> & { key: string; receiptKey: string | null; payerName: string | null })[]
   people: { key: string; name: string; balanceCents?: number | null; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
@@ -195,7 +197,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return result
 }
 
-export type GuestTabDetail = Pick<TabDetail, 'agentEnabled' | 'id' | 'title' | 'notes' | 'revision' | 'bills' | 'billPeople' | 'people' | 'suggestedPeople' | 'totals'>
+export type GuestTabDetail = Pick<TabDetail, 'agentEnabled' | 'id' | 'title' | 'notes' | 'revision' | 'bills' | 'billPeople' | 'suggestedPeople' | 'totals'> & {
+  people: (TabDetail['people'][number] & { displayName: string })[]
+  paymentHistory: SharedTabPayment[]
+}
 type GuestSession = Omit<SessionDetail, 'session' | 'recentEdits' | 'recentlyRemoved'> & {
   session: ReceiptReview & Pick<SessionSummary, 'billRevision' | 'receiptKind' | 'currencyReview' | 'receiptVersion' | 'id' | 'title' | 'restaurantName' | 'subtotalCents' | 'totalPaidCents' | 'hasReceipt'>
 }
