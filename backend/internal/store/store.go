@@ -12,7 +12,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +31,11 @@ func New(pool *pgxpool.Pool) *Store {
 }
 
 type BillSession struct {
+	BillRevision           string
+	ReceiptKind            string
+	TotalSource            string
+	ItemsNeedReview        bool
+	TotalNeedsReview       bool
 	ID                     string
 	OwnerUserID            string
 	Title                  *string
@@ -86,8 +90,8 @@ func (s *Store) CreateSession(ctx context.Context, ownerUserID string) (*BillSes
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO bill_sessions (owner_user_id)
 		VALUES ($1)
-		RETURNING id::text, subtotal_cents, extract_count, created_at, updated_at
-	`, ownerUserID).Scan(&b.ID, &b.SubtotalCents, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt)
+		RETURNING id::text, subtotal_cents, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review
+	`, ownerUserID).Scan(&b.ID, &b.SubtotalCents, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +102,7 @@ func (s *Store) CreateSession(ctx context.Context, ownerUserID string) (*BillSes
 func (s *Store) ListSessionsByOwner(ctx context.Context, ownerUserID string) ([]BillSession, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
-		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, share_token, view_token_hash IS NOT NULL
+		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, share_token, view_token_hash IS NOT NULL
 		FROM bill_sessions
 		WHERE owner_user_id = $1
 		ORDER BY updated_at DESC
@@ -113,7 +117,7 @@ func (s *Store) ListSessionsByOwner(ctx context.Context, ownerUserID string) ([]
 		var b BillSession
 		b.OwnerUserID = ownerUserID
 		if err := rows.Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
-			&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.ShareToken, &b.ShareLinkExists); err != nil {
+			&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.ShareToken, &b.ShareLinkExists); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -127,10 +131,10 @@ func (s *Store) GetSession(ctx context.Context, id, ownerUserID string) (*BillSe
 	b.OwnerUserID = ownerUserID
 	err := s.Pool.QueryRow(ctx, `
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
-		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, share_token, view_token_hash IS NOT NULL
+		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, share_token, view_token_hash IS NOT NULL
 		FROM bill_sessions
 		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx)).Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
-		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.ShareToken, &b.ShareLinkExists)
+		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.ShareToken, &b.ShareLinkExists)
 	if err != nil {
 		return nil, noRows(err)
 	}
@@ -158,6 +162,8 @@ func (s *Store) DeleteSession(ctx context.Context, id, ownerID string) error {
 }
 
 type SessionPatch struct {
+	TotalSource    string
+	ConfirmItems   bool
 	Title          *string
 	Notes          *string
 	RestaurantName *string
@@ -167,63 +173,17 @@ type SessionPatch struct {
 
 // UpdateSession applies whichever fields are non-nil in patch.
 func (s *Store) UpdateSession(ctx context.Context, id, ownerUserID string, patch SessionPatch) error {
-	if patch.Notes != nil {
-		notes := strings.TrimSpace(*patch.Notes)
-		patch.Notes = &notes
-	}
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE bill_sessions
-		SET title = COALESCE($4, title),
-		    notes = CASE WHEN $5::text IS NULL THEN notes WHEN $5::text = '' THEN NULL ELSE $5::text END,
-		    restaurant_name = COALESCE($6, restaurant_name),
-		    bill_date = COALESCE($7, bill_date),
-		    total_paid_cents = COALESCE($8, total_paid_cents),
-		    updated_at = now()
-		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx), patch.Title, patch.Notes, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.withBillLock(ctx, ownerUserID, billByID, id, func(tx pgx.Tx, billID string) error {
+		return (&BillEditor{tx, billID}).Patch(ctx, patch)
+	})
 }
 
 // SetReceiptImagePath records where an uploaded receipt landed. A new upload
 // always resets the compressed flag so the next successful extraction can
 // recompress from the fresh original.
 func (s *Store) SetReceiptImagePath(ctx context.Context, id, ownerUserID, path string) error {
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	var old *string
-	err = tx.QueryRow(ctx, `SELECT receipt_image_path FROM bill_sessions WHERE id = $1 AND `+billAccess+` FOR UPDATE`, id, ownerUserID, GuestToken(ctx)).Scan(&old)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE bill_sessions
-		SET receipt_image_path = $4,
-		    receipt_image_compressed = false,
-		    updated_at = now()
-		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx), path)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	if old != nil {
-		if _, err = tx.Exec(ctx, `INSERT INTO receipt_deletion_queue (path) VALUES ($1) ON CONFLICT (path) DO NOTHING`, *old); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
+	_, err := s.SetReceipt(ctx, id, ownerUserID, path, "photo", nil)
+	return err
 }
 
 // ReplaceCompressedReceipt atomically swaps a receipt only if the captured
@@ -271,50 +231,26 @@ func (s *Store) IncrementExtractCount(ctx context.Context, id, ownerUserID strin
 
 // AddPerson appends a person to a bill the caller owns.
 func (s *Store) AddPerson(ctx context.Context, sessionID, ownerUserID, name string) (*Person, error) {
-	var p Person
-	p.SessionID = sessionID
-	p.Name = name
-	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO people (session_id, name, sort_order)
-		SELECT id, $4, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM people WHERE session_id = $1)
-		FROM bill_sessions WHERE id = $1 AND `+billAccess+`
-		RETURNING id::text, sort_order
-	`, sessionID, ownerUserID, GuestToken(ctx), name).Scan(&p.ID, &p.SortOrder)
-	if err != nil {
-		return nil, noRows(err)
-	}
-	return &p, nil
+	var p *Person
+	err := s.withBillLock(ctx, ownerUserID, billByID, sessionID, func(tx pgx.Tx, billID string) error {
+		var err error
+		p, err = (&BillEditor{tx, billID}).AddPerson(ctx, name)
+		return err
+	})
+	return p, err
 }
 
 // DeletePerson removes a person from a bill the caller owns (cascades their portions).
 func (s *Store) DeletePerson(ctx context.Context, personID, ownerUserID string) error {
 	return s.withBillLock(ctx, ownerUserID, billForPerson, personID, func(tx pgx.Tx, billID string) error {
-		// Only invalidate deletions that depended on this person.
-		if _, err := tx.Exec(ctx, `DELETE FROM deleted_dishes WHERE session_id=$1 AND portions ? ($2::uuid)::text`, billID, personID); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `DELETE FROM people WHERE id=$1 AND session_id=$2`, personID, billID)
-		if err == nil && tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return err
+		return (&BillEditor{tx, billID}).DeletePerson(ctx, personID)
 	})
 }
 
 func (s *Store) RenamePerson(ctx context.Context, personID, ownerUserID, name string) error {
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE people SET name = $4
-		FROM bill_sessions
-		WHERE people.session_id = bill_sessions.id
-		  AND people.id = $1
-		  AND `+billAccess, personID, ownerUserID, GuestToken(ctx), name)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.withBillLock(ctx, ownerUserID, billForPerson, personID, func(tx pgx.Tx, billID string) error {
+		return (&BillEditor{tx, billID}).RenamePerson(ctx, personID, name)
+	})
 }
 
 func (s *Store) ListPeople(ctx context.Context, sessionID, ownerUserID string) ([]Person, error) {
@@ -399,12 +335,11 @@ const (
 
 func (s *Store) withBillLock(ctx context.Context, owner, lookup, id string, fn func(pgx.Tx, string) error) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		var billID string
-		err := tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id=`+lookup+` AND `+billAccess+` FOR UPDATE`, id, owner, GuestToken(ctx)).Scan(&billID)
+		b, err := lockBill(ctx, tx, id, owner, lookup)
 		if err != nil {
-			return noRows(err)
+			return err
 		}
-		return fn(tx, billID)
+		return fn(tx, b.id)
 	})
 }
 
@@ -490,64 +425,29 @@ func (s *Store) listDishesUnchecked(ctx context.Context, sessionID string) ([]Di
 // any existing dish or its portions — unlike ReplaceDishes, which is
 // reserved for the extraction bulk-replace path.
 func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d NewDish) (*Dish, error) {
-	source := d.Source
-	if source == "" {
-		source = "manual"
-	}
-	var dish Dish
-	dish.SessionID = sessionID
-	dish.Name = d.Name
-	dish.UnitPriceCents = d.UnitPriceCents
-	dish.Quantity = 1
-	dish.Source = source
+	var dish *Dish
 	err := s.withBillLock(ctx, ownerUserID, billByID, sessionID, func(tx pgx.Tx, billID string) error {
-		err := tx.QueryRow(ctx, `
-			INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
-			VALUES ($1, $2, $3, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM (
-				SELECT sort_order FROM dishes WHERE session_id=$1
-				UNION ALL
-				SELECT sort_order FROM deleted_dishes WHERE session_id=$1 AND expires_at > statement_timestamp()
-			) positions), $4)
-			RETURNING id::text, sort_order
-		`, billID, d.Name, d.UnitPriceCents, source).Scan(&dish.ID, &dish.SortOrder)
+		var err error
+		dish, err = (&BillEditor{tx, billID}).AddDish(ctx, d)
 		if err != nil {
 			return err
 		}
 		return recalculateSubtotal(ctx, tx, billID)
 	})
-	if err != nil {
-		return nil, noRows(err)
-	}
-	return &dish, nil
+	return dish, err
 }
 
 // UpsertPortion requires both the dish and person to belong to the locked bill.
 func (s *Store) UpsertPortion(ctx context.Context, dishID, personID, ownerUserID string, shares float64) error {
 	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO portions (dish_id,person_id,shares)
-			SELECT d.id,p.id,$4 FROM dishes d JOIN people p ON p.session_id=d.session_id
-			WHERE d.id=$1 AND p.id=$2 AND d.session_id=$3
-			ON CONFLICT (dish_id,person_id) DO UPDATE SET shares=$4,updated_at=now()
-		`, dishID, personID, billID, shares)
-		if err == nil && tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return err
+		return (&BillEditor{tx, billID}).upsert(ctx, dishID, personID, shares)
 	})
 }
 
 func (s *Store) DeleteDish(ctx context.Context, dishID, ownerUserID string) error {
 	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
-		if err := saveRemovedDish(ctx, tx, billID, dishID); err != nil {
+		if err := (&BillEditor{tx, billID}).DeleteDish(ctx, dishID); err != nil {
 			return err
-		}
-		tag, err := tx.Exec(ctx, `DELETE FROM dishes WHERE id=$1 AND session_id=$2`, dishID, billID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
 		}
 		return recalculateSubtotal(ctx, tx, billID)
 	})
@@ -650,11 +550,11 @@ func (s *Store) GetByViewToken(ctx context.Context, rawToken string) (*BillSessi
 	var b BillSession
 	err := s.Pool.QueryRow(ctx, `
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
-		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at
+		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review
 		FROM bill_sessions
 		WHERE view_token_hash = $1
 	`, sum[:]).Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
-		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt)
+		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview)
 	if err != nil {
 		return nil, noRows(err)
 	}

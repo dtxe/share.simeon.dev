@@ -55,50 +55,58 @@ func (s *Store) RecentDishEdits(ctx context.Context, billID, owner string) ([]Di
 func (s *Store) UpdateDish(ctx context.Context, dishID, owner string, name *string, price *int64) (string, error) {
 	var editID string
 	err := s.withBillLock(ctx, owner, billForDish, dishID, func(tx pgx.Tx, billID string) error {
-		var oldName string
-		var oldPrice int64
-		err := tx.QueryRow(ctx, `SELECT name,unit_price_cents FROM dishes WHERE id=$1 AND session_id=$2`, dishID, billID).Scan(&oldName, &oldPrice)
-		if err != nil {
-			return noRows(err)
-		}
-		var previousName *string
-		var previousPrice *int64
-		if name != nil && *name != oldName {
-			previousName = &oldName
-		} else {
-			name = nil
-		}
-		if price != nil && *price != oldPrice {
-			previousPrice = &oldPrice
-		} else {
-			price = nil
-		}
-		if name == nil && price == nil {
-			return nil
-		}
-		err = tx.QueryRow(ctx, `
+		return (&BillEditor{tx, billID}).UpdateDish(ctx, dishID, name, price, &editID)
+	})
+	return editID, err
+}
+
+func (b *BillEditor) UpdateDish(ctx context.Context, dishID string, name *string, price *int64, editID *string) error {
+	tx, billID := b.tx, b.id
+	if editID == nil {
+		editID = new(string)
+	}
+	var oldName string
+	var oldPrice int64
+	err := tx.QueryRow(ctx, `SELECT name,unit_price_cents FROM dishes WHERE id=$1 AND session_id=$2`, dishID, billID).Scan(&oldName, &oldPrice)
+	if err != nil {
+		return noRows(err)
+	}
+	var previousName *string
+	var previousPrice *int64
+	if name != nil && *name != oldName {
+		previousName = &oldName
+	} else {
+		name = nil
+	}
+	if price != nil && *price != oldPrice {
+		previousPrice = &oldPrice
+	} else {
+		price = nil
+	}
+	if name == nil && price == nil {
+		return nil
+	}
+	err = tx.QueryRow(ctx, `
 			INSERT INTO dish_edits(session_id,dish_id,old_name,new_name,old_price,new_price)
 			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id::text
-		`, billID, dishID, previousName, name, previousPrice, price).Scan(&editID)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `
+		`, billID, dishID, previousName, name, previousPrice, price).Scan(editID)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `
 			DELETE FROM dish_edits WHERE id IN (
 				SELECT id FROM dish_edits WHERE session_id=$1 ORDER BY edit_order DESC OFFSET 5
 			)
 		`, billID); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `
+		return err
+	}
+	if _, err = tx.Exec(ctx, `
 			UPDATE dishes SET name=COALESCE($3,name),unit_price_cents=COALESCE($4,unit_price_cents)
 			WHERE id=$1 AND session_id=$2
 		`, dishID, billID, name, price); err != nil {
-			return err
-		}
-		return recalculateSubtotal(ctx, tx, billID)
-	})
-	return editID, err
+		return err
+	}
+	return recalculateSubtotal(ctx, tx, billID)
 }
 
 func (s *Store) UndoDishEdit(ctx context.Context, billID, owner, editID string) error {
