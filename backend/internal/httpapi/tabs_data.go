@@ -42,6 +42,16 @@ type tabTotals struct {
 const tabReceiptKey = `encode(sha256(t.view_token_hash || uuid_send(b.id) || convert_to(b.receipt_image_path, 'UTF8')), 'hex')`
 
 type tabBill struct {
+	DishCount        int    `json:"dishCount"`
+	PeopleCount      int    `json:"peopleCount"`
+	ReadyToShare     bool   `json:"readyToShare"`
+	Provisional      bool   `json:"provisional"`
+	ReceiptKind      string `json:"receiptKind"`
+	BillRevision     string `json:"billRevision"`
+	TotalSource      string `json:"totalSource"`
+	ItemsNeedReview  bool   `json:"itemsNeedReview"`
+	TotalNeedsReview bool   `json:"totalNeedsReview"`
+
 	ReceiptKey *string `json:"-"`
 	PayerID    *string `json:"payerId"`
 	ID         string  `json:"id"`
@@ -77,21 +87,22 @@ type tabSuggestion struct {
 	PersonIDs []string `json:"personIds"`
 }
 type tabDetail struct {
-	Payments    []tabPayment    `json:"payments"`
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	Notes       *string         `json:"notes"`
-	Revision    string          `json:"revision"`
-	Created     time.Time       `json:"createdAt"`
-	Updated     time.Time       `json:"updatedAt"`
-	ShareExists bool            `json:"shareLinkExists"`
-	EditURL     *string         `json:"editUrl,omitempty"`
-	ShareURL    *string         `json:"shareUrl"`
-	Bills       []tabBill       `json:"bills"`
-	People      []tabPerson     `json:"people"`
-	BillPeople  []tabBillPerson `json:"billPeople"`
-	Suggestions []tabSuggestion `json:"suggestedPeople"`
-	Totals      tabTotals       `json:"totals"`
+	AgentEnabled bool            `json:"agentEnabled,omitempty"`
+	Payments     []tabPayment    `json:"payments"`
+	ID           string          `json:"id"`
+	Title        string          `json:"title"`
+	Notes        *string         `json:"notes"`
+	Revision     string          `json:"revision"`
+	Created      time.Time       `json:"createdAt"`
+	Updated      time.Time       `json:"updatedAt"`
+	ShareExists  bool            `json:"shareLinkExists"`
+	EditURL      *string         `json:"editUrl,omitempty"`
+	ShareURL     *string         `json:"shareUrl"`
+	Bills        []tabBill       `json:"bills"`
+	People       []tabPerson     `json:"people"`
+	BillPeople   []tabBillPerson `json:"billPeople"`
+	Suggestions  []tabSuggestion `json:"suggestedPeople"`
+	Totals       tabTotals       `json:"totals"`
 }
 
 func safeAdd(a *int64, b int64) error {
@@ -146,13 +157,13 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 	for i, p := range d.People {
 		indexes[p.ID] = i
 	}
-	rows, err = tx.Query(ctx, `SELECT b.id::text, COALESCE(NULLIF(b.title,''),NULLIF(b.restaurant_name,''),'Untitled bill'),b.bill_date::text,b.total_paid_cents,tb.payer_id::text,`+tabReceiptKey+` FROM tab_bills tb JOIN bill_sessions b ON b.id=tb.bill_id JOIN tabs t ON t.id=tb.tab_id AND b.owner_user_id=t.owner_user_id WHERE tb.tab_id=$1 ORDER BY tb.sort_order`, id)
+	rows, err = tx.Query(ctx, `SELECT b.id::text, COALESCE(NULLIF(b.title,''),NULLIF(b.restaurant_name,''),'Untitled bill'),b.bill_date::text,b.total_paid_cents,b.receipt_kind,b.bill_revision::text,b.total_source,b.items_need_review,b.total_needs_review,tb.payer_id::text,`+tabReceiptKey+` FROM tab_bills tb JOIN bill_sessions b ON b.id=tb.bill_id JOIN tabs t ON t.id=tb.tab_id AND b.owner_user_id=t.owner_user_id WHERE tb.tab_id=$1 ORDER BY tb.sort_order`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var b tabBill
-		if err = rows.Scan(&b.ID, &b.Title, &b.Date, &b.Total, &b.PayerID, &b.ReceiptKey); err != nil {
+		if err = rows.Scan(&b.ID, &b.Title, &b.Date, &b.Total, &b.ReceiptKind, &b.BillRevision, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.PayerID, &b.ReceiptKey); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -167,7 +178,7 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 	for i := range d.Bills {
 		b := &d.Bills[i]
 		rev = append(rev, "bill:"+b.ID)
-		rows, err = tx.Query(ctx, `SELECT p.id::text,p.name,m.tab_person_id::text FROM people p JOIN bill_sessions b ON b.id=p.session_id JOIN tab_bills tb ON tb.bill_id=b.id AND tb.tab_id=$2 JOIN tabs t ON t.id=tb.tab_id AND t.owner_user_id=b.owner_user_id LEFT JOIN tab_person_mappings m ON m.person_id=p.id AND m.tab_id=$2 WHERE p.session_id=$1 ORDER BY p.sort_order`, b.ID, id)
+		rows, err = tx.Query(ctx, `SELECT p.id::text,p.name,m.tab_person_id::text FROM people p JOIN bill_sessions b ON b.id=p.session_id JOIN tab_bills tb ON tb.bill_id=b.id AND tb.tab_id=$2 JOIN tabs t ON t.id=tb.tab_id AND t.owner_user_id=b.owner_user_id LEFT JOIN tab_person_mappings m ON m.person_id=p.id AND m.tab_id=$2 WHERE p.session_id=$1 ORDER BY p.sort_order,p.id`, b.ID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -194,7 +205,7 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 			rev = append(rev, "person:"+personID)
 		}
 		dishes := []split.Dish{}
-		rows, err = tx.Query(ctx, `SELECT d.id::text,d.unit_price_cents,d.quantity::float8 FROM dishes d JOIN bill_sessions b ON b.id=d.session_id JOIN tab_bills tb ON tb.bill_id=b.id AND tb.tab_id=$2 JOIN tabs t ON t.id=tb.tab_id AND t.owner_user_id=b.owner_user_id WHERE d.session_id=$1 ORDER BY d.sort_order`, b.ID, id)
+		rows, err = tx.Query(ctx, `SELECT d.id::text,d.unit_price_cents,d.quantity::float8 FROM dishes d JOIN bill_sessions b ON b.id=d.session_id JOIN tab_bills tb ON tb.bill_id=b.id AND tb.tab_id=$2 JOIN tabs t ON t.id=tb.tab_id AND t.owner_user_id=b.owner_user_id WHERE d.session_id=$1 ORDER BY d.sort_order,d.id`, b.ID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -250,6 +261,10 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 			d.Totals.Missing++
 		}
 		result := split.Compute(dishes, portions, ids, paid)
+		b.DishCount = result.DishCount
+		b.PeopleCount = len(result.People)
+		b.ReadyToShare = result.ReadyToShare(b.Total)
+		b.Provisional = !b.ReadyToShare || b.ItemsNeedReview || b.TotalNeedsReview || b.TotalSource == "derived"
 		b.Subtotal = result.SubtotalCents
 		b.Unassigned = len(result.UnassignedDishIDs)
 		d.Totals.Unassigned += b.Unassigned
@@ -300,7 +315,14 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 	if d.Totals.Gap > maxSafeCents || d.Totals.Gap < -maxSafeCents {
 		return nil, errTabInvalid
 	}
-	d.Totals.Complete = len(d.Bills) > 0 && d.Totals.Missing == 0 && d.Totals.Unassigned == 0 && d.Totals.PendingPeople == 0 && d.Totals.Gap == 0
+	// Evaluate each split independently. A zero balance can hide absent
+	// rosters, empty item lists or opposite gaps in two different bills.
+	d.Totals.Complete = len(d.Bills) > 0 && d.Totals.PendingPeople == 0
+	for _, bill := range d.Bills {
+		if bill.Provisional {
+			d.Totals.Complete = false
+		}
+	}
 	if err = d.loadPayments(ctx, tx); err != nil {
 		return nil, err
 	}

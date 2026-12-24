@@ -267,12 +267,22 @@ func matchTabPeople(ctx context.Context, tx pgx.Tx, d *tabDetail, groups []editG
 			moves = append(moves, mappingMove{p.ID, p.TabPersonID, target})
 		}
 	}
-	// Only remove groups emptied by this request. A payer or a recorded
-	// payment still refers to a person after their last diner has moved.
+	// Reject a move that would strand a payer or a payment on an empty
+	// group. Match the full-roster browser editor.
 	financial := d.financialPeople()
 	for _, m := range moves {
 		prev := m.Previous
-		if prev == nil || financial[*prev] {
+		if prev == nil {
+			continue
+		}
+		if financial[*prev] {
+			var populated bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM tab_person_mappings WHERE tab_id=$1 AND tab_person_id=$2)`, d.ID, *prev).Scan(&populated); err != nil {
+				return nil, err
+			}
+			if !populated {
+				return nil, agentError(409, "person_in_use", "The owner must resolve this person's payer or payment records before merging.")
+			}
 			continue
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM tab_people WHERE tab_id=$1 AND id=$2 AND NOT EXISTS(SELECT FROM tab_person_mappings WHERE tab_id=$1 AND tab_person_id=$2)`, d.ID, *prev); err != nil {
@@ -294,7 +304,14 @@ func editTabSummary(ctx context.Context, tx pgx.Tx, id, owner, filter string) (m
 			continue
 		}
 		bills = append(bills, b)
-		for _, action := range billTasks(b.Missing, b.TotalSource, b.ItemsNeedReview, b.TotalNeedsReview, b.Unassigned, b.Gap) {
+		actions := billTasks(b.Missing, b.TotalSource, b.ItemsNeedReview, b.TotalNeedsReview, b.Unassigned, b.Gap)
+		if b.PeopleCount == 0 {
+			actions = append(actions, "add_people")
+		}
+		if b.DishCount == 0 {
+			actions = append(actions, "add_dishes")
+		}
+		for _, action := range actions {
 			tasks = append(tasks, map[string]any{"billId": b.ID, "action": action})
 		}
 	}
