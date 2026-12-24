@@ -183,7 +183,7 @@ func (s *Server) queueReceiptScan(ctx context.Context, tx pgx.Tx, a agentAccess,
 		return nil, agentError(415, "unsupported_format", "Upload a receipt photo or enter the items manually.")
 	}
 	if active {
-		return nil, agentError(409, "scan_active", "Wait for the existing scan.")
+		return nil, errScanActive
 	}
 	if items > 0 && !replace {
 		return nil, agentError(409, "replace_items_required", fmt.Sprintf("A successful scan will replace %d items and %d assignments. Confirm this before continuing.", items, portions))

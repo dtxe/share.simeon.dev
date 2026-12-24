@@ -6,12 +6,45 @@ import (
 	"log"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"share/backend/internal/llm"
 	"share/backend/internal/receiptprocessing"
 	"share/backend/internal/store"
 )
+
+var errScanActive = agentError(409, "scan_active", "Wait for the existing scan.")
+
+// A browser scan runs synchronously. Reserve the same unique active-bill slot
+// as queued scans without holding a DB connection through provider I/O. The
+// nil UUID denotes no personal token. A browser claim is never queued and can
+// never match a hashed credential binding. A crash leaves a bounded lease.
+func (s *Server) claimBrowserScan(ctx context.Context, sess *store.BillSession) (func(), error) {
+	var claim string
+	err := pgx.BeginFunc(ctx, s.Store.Pool, func(tx pgx.Tx) error {
+		if _, err := store.LockBill(ctx, tx, sess.ID, sess.OwnerUserID); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO agent_receipt_scans(owner_id,token_id,binding,bill_id,bill_revision,state,lease_until)
+            VALUES ($1,$2,'browser',$3,$4::text::bigint,'running',now()+interval '6 minutes')
+            ON CONFLICT DO NOTHING RETURNING id::text`, sess.OwnerUserID, uuid.Nil, sess.ID, sess.BillRevision).Scan(&claim)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errScanActive
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := s.Store.Pool.Exec(cleanup, `DELETE FROM agent_receipt_scans WHERE id=$1 AND binding='browser'`, claim); err != nil {
+			log.Print("browser scan claim cleanup deferred to lease expiry")
+		}
+	}, nil
+}
 
 func receiptScanStatus(ctx context.Context, tx pgx.Tx, a agentAccess, id string) (any, error) {
 	var tab, bill, state, code, revision, upload string

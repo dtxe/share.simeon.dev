@@ -205,6 +205,13 @@ func TestAgentReceiptLifecycle(t *testing.T) {
 		t.Fatal("scan replay created a new job")
 	}
 	call("scan_receipt", guest, obj{"requestId": uuid.NewString(), "billId": bill, "billRevision": queued["billRevision"]}, 409)
+	before, err := s.Store.GetSession(ctx, bill, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.claimBrowserScan(ctx, before); !errors.Is(err, errScanActive) {
+		t.Fatalf("browser admitted beside queued job: %v", err)
+	}
 	scan := scanOnce(guest, queued["scanId"], "succeeded")
 	if scan["savedTotalPaidCents"] != float64(450) || scanner.calls != 1 {
 		t.Fatal("unexpected extraction")
@@ -229,6 +236,12 @@ func TestAgentReceiptLifecycle(t *testing.T) {
 		return b
 	}
 	b := current()
+	release, err := s.claimBrowserScan(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("scan_receipt", guest, obj{"requestId": uuid.NewString(), "billId": bill, "billRevision": b.BillRevision, "replaceItems": true}, 409)
+	release()
 	replacement := stage(guest, bill)
 	replace := obj{"requestId": uuid.NewString(), "uploadId": replacement, "billRevision": b.BillRevision}
 	call("attach_receipt", guest, replace, 409)
