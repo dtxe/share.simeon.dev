@@ -38,22 +38,48 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 func (e *Error) Unwrap() error { return e.Err }
+
+var ErrCurrencyReview = errors.New("currency review required")
+
+type Result struct {
+	Receipt llm.ExtractedReceipt
+	Dishes  []store.NewDish
+	Patch   store.SessionPatch
+}
+
 func (s *Service) ProcessDocument(ctx context.Context, sessionID, ownerUserID string, input llm.ReceiptInput) (llm.ExtractedReceipt, error) {
-	if err := llm.ValidateReceiptInput(input); err != nil {
-		return llm.ExtractedReceipt{}, &Error{Status: 400, Message: "invalid receipt document", Err: err}
-	}
-	userID := ownerUserID
-	sess, err := s.Store.GetSession(ctx, sessionID, userID)
+	sess, err := s.Store.GetSession(ctx, sessionID, ownerUserID)
 	if err != nil {
 		return llm.ExtractedReceipt{}, err
+	}
+	result, err := s.Extract(ctx, sessionID, input)
+	if err != nil {
+		return llm.ExtractedReceipt{}, err
+	}
+	if err := s.Store.ApplyExtractedReceipt(ctx, sessionID, ownerUserID, result.Dishes, result.Patch); err != nil {
+		if errors.Is(err, store.ErrBillConflict) || errors.Is(err, store.ErrNotFound) {
+			return llm.ExtractedReceipt{}, err
+		}
+		return llm.ExtractedReceipt{}, &Error{Status: 500, Message: "extraction succeeded but saving items failed", Err: err}
+	}
+	s.CompressAfterCommit(sess)
+	return result.Receipt, nil
+}
+
+// Extract performs paid work, validation and spend reconciliation outside a
+// transaction. Its caller is responsible for checking access before the call
+// and applying the result under a fresh authorization and revision lock.
+func (s *Service) Extract(ctx context.Context, sessionID string, input llm.ReceiptInput) (Result, error) {
+	if err := llm.ValidateReceiptInput(input); err != nil {
+		return Result{}, &Error{Status: 400, Message: "invalid receipt document", Err: err}
 	}
 	maxCalls := s.Extractor.MaxCalls()
 	if maxCalls <= 0 {
 		log.Printf("extract: strategy %q returned invalid MaxCalls %d", s.Extractor.Name(), maxCalls)
-		return llm.ExtractedReceipt{}, &Error{Status: http.StatusInternalServerError, Message: "internal error"}
+		return Result{}, &Error{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 	if s.Cfg.RateLimitsEnabled && maxCalls > s.Cfg.LLMMaxSpendPerReceiptCents/extraction.ReservationCentsPerCall {
-		return llm.ExtractedReceipt{}, &Error{Status: http.StatusServiceUnavailable, Message: "extraction strategy exceeds the per-receipt budget"}
+		return Result{}, &Error{Status: http.StatusServiceUnavailable, Message: "extraction strategy exceeds the per-receipt budget"}
 	}
 	reservedCents := extraction.ReservationCentsPerCall * maxCalls
 	runID, err := s.Store.BeginExtractionRun(ctx, store.BeginExtractionRunInput{
@@ -65,7 +91,7 @@ func (s *Service) ProcessDocument(ctx context.Context, sessionID, ownerUserID st
 	})
 	if err != nil {
 		log.Printf("extract: begin telemetry session=%s: %v", sessionID, err)
-		return llm.ExtractedReceipt{}, &Error{Status: http.StatusInternalServerError, Message: "internal error"}
+		return Result{}, &Error{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 
 	var reservation *ratelimit.SpendReservation
@@ -74,11 +100,11 @@ func (s *Service) ProcessDocument(ctx context.Context, sessionID, ownerUserID st
 		reservation, reserved, err = s.RL.ReserveLLMSpendDetailed(ctx, reservedCents, s.Cfg.LLMDailySpendCapCents)
 		if err != nil {
 			s.completeEmptyExtractionRun(runID, "error", "spend reservation failed")
-			return llm.ExtractedReceipt{}, &Error{Status: http.StatusInternalServerError, Message: "internal error"}
+			return Result{}, &Error{Status: http.StatusInternalServerError, Message: "internal error"}
 		}
 		if !reserved {
 			s.completeEmptyExtractionRun(runID, "rejected", "daily extraction budget reached")
-			return llm.ExtractedReceipt{}, &Error{Status: http.StatusServiceUnavailable, Message: "daily extraction budget reached, try manual entry"}
+			return Result{}, &Error{Status: http.StatusServiceUnavailable, Message: "daily extraction budget reached, try manual entry"}
 		}
 	}
 
@@ -138,19 +164,23 @@ func (s *Service) ProcessDocument(ctx context.Context, sessionID, ownerUserID st
 	accountingCancel()
 	if telemetryErr != nil {
 		log.Printf("extract: complete telemetry run=%s: %v", runID, telemetryErr)
-		return llm.ExtractedReceipt{}, &Error{Status: http.StatusInternalServerError, Message: "extraction telemetry failed"}
+		return Result{}, &Error{Status: http.StatusInternalServerError, Message: "extraction telemetry failed"}
 	}
 	if runErr != nil {
 		if s.Cfg.Debug {
 			log.Printf("debug: extract session=%s strategy=%s: %v", sessionID, s.Extractor.Name(), runErr)
 		}
-		return llm.ExtractedReceipt{}, &Error{Status: http.StatusBadGateway, Message: "extraction failed"}
+		if errors.Is(runErr, ErrCurrencyReview) {
+			return Result{}, &Error{Status: 409, Message: "Check the receipt currency and enter USD amounts manually", Err: ErrCurrencyReview}
+		}
+		return Result{}, &Error{Status: http.StatusBadGateway, Message: "extraction failed"}
 	}
 
-	if err := s.Store.ApplyExtractedReceipt(ctx, sessionID, userID, dishes, patch); err != nil {
-		return llm.ExtractedReceipt{}, &Error{Status: 500, Message: "extraction succeeded but saving items failed", Err: err}
-	}
+	return Result{Receipt: runResult.Receipt, Dishes: dishes, Patch: patch}, nil
+}
 
+func (s *Service) CompressAfterCommit(sess *store.BillSession) {
+	sessionID, userID := sess.ID, sess.OwnerUserID
 	// After a successful extraction, the LLM has already seen the full-quality
 	// original. Compress asynchronously into a new object, then CAS the DB
 	// pointer; the old object is deleted only through the durable queue.
@@ -183,7 +213,6 @@ func (s *Service) ProcessDocument(ctx context.Context, sessionID, ownerUserID st
 		}(*sess.ReceiptImagePath)
 	}
 
-	return runResult.Receipt, nil
 }
 
 // compensateReceipt uses independent bounded operations: a timed-out object
@@ -288,6 +317,9 @@ func validatedReceipt(receipt llm.ExtractedReceipt) ([]store.NewDish, store.Sess
 	const maxMoney = int64(500_000_000)
 	dishes := make([]store.NewDish, 0, len(receipt.Items))
 	patch := store.SessionPatch{}
+	if currency := strings.TrimSpace(receipt.Currency); currency != "" && !strings.EqualFold(currency, "USD") {
+		return nil, patch, ErrCurrencyReview
+	}
 	if len(receipt.Items) > 500 {
 		return nil, patch, errors.New("too many items")
 	}
@@ -344,6 +376,10 @@ func validatedReceipt(receipt llm.ExtractedReceipt) ([]store.NewDish, store.Sess
 	}
 	if total > 0 && total <= maxMoney {
 		patch.TotalPaidCents = &total
+		patch.TotalSource = "scanned"
+		if receipt.TotalPaidCents <= 0 {
+			patch.TotalSource = "derived"
+		}
 	}
 	return dishes, patch, nil
 }

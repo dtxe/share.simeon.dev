@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -14,27 +13,33 @@ func (s *Store) ApplyExtractedReceipt(ctx context.Context, sessionID, ownerUserI
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var id string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id=$1 AND `+billAccess+` FOR UPDATE`, sessionID, ownerUserID, GuestToken(ctx)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
+	if err := ApplyExtractedReceiptTx(ctx, tx, sessionID, ownerUserID, dishes, patch); err != nil {
 		return err
 	}
-	if err = clearBillItems(ctx, tx, sessionID); err != nil {
+	return tx.Commit(ctx)
+}
+
+// ApplyExtractedReceiptTx allows the worker to finish the scan job and write
+// all dishes in one transaction, retaining any existing total and provenance.
+func ApplyExtractedReceiptTx(ctx context.Context, tx pgx.Tx, sessionID, ownerUserID string, dishes []NewDish, patch SessionPatch) error {
+	if _, err := LockBill(ctx, tx, sessionID, ownerUserID); err != nil {
+		return err
+	}
+	if err := clearBillItems(ctx, tx, sessionID); err != nil {
 		return err
 	}
 	var subtotal int64
 	for i, d := range dishes {
-		if _, err = tx.Exec(ctx, `INSERT INTO dishes (session_id,name,unit_price_cents,quantity,sort_order,source) VALUES ($1,$2,$3,1,$4,'llm_extracted')`, sessionID, d.Name, d.UnitPriceCents, i); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO dishes (session_id,name,unit_price_cents,quantity,sort_order,source) VALUES ($1,$2,$3,1,$4,'llm_extracted')`, sessionID, d.Name, d.UnitPriceCents, i); err != nil {
 			return err
 		}
 		subtotal += d.UnitPriceCents
 	}
-	_, err = tx.Exec(ctx, `UPDATE bill_sessions SET subtotal_cents=$2, restaurant_name=COALESCE($3,restaurant_name), bill_date=COALESCE($4,bill_date),total_paid_cents=COALESCE(total_paid_cents,$5),updated_at=now() WHERE id=$1`, sessionID, subtotal, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	_, err := tx.Exec(ctx, `UPDATE bill_sessions SET subtotal_cents=$2,
+        restaurant_name=COALESCE($3,restaurant_name), bill_date=COALESCE($4,bill_date),
+        total_source=CASE WHEN total_paid_cents IS NULL AND $5::bigint IS NOT NULL
+            THEN COALESCE(NULLIF($6,''),'unknown') ELSE total_source END,
+        total_paid_cents=COALESCE(total_paid_cents,$5),items_need_review=false,updated_at=now()
+        WHERE id=$1`, sessionID, subtotal, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents, patch.TotalSource)
+	return err
 }

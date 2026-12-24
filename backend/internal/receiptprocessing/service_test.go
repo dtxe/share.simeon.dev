@@ -221,3 +221,18 @@ func TestProcessDocumentPersistsAndAccounts(t *testing.T) {
 	})
 
 }
+
+func TestTotalSourceAndCurrencyEvidence(t *testing.T) {
+	r := llm.ExtractedReceipt{Currency: "usd", Items: []llm.ExtractedItem{{Name: "coffee", PriceCents: 300, Quantity: 1}}, SubtotalCents: 300, TipCents: 45}
+	if _, patch, err := validatedReceipt(r); err != nil || patch.TotalSource != "derived" {
+		t.Fatalf("derived: %+v %v", patch, err)
+	}
+	r.TotalPaidCents = 345
+	if _, patch, err := validatedReceipt(r); err != nil || patch.TotalSource != "scanned" {
+		t.Fatalf("scanned: %+v %v", patch, err)
+	}
+	r.Currency = "CAD"
+	if dishes, patch, err := validatedReceipt(r); !errors.Is(err, ErrCurrencyReview) || len(dishes) > 0 || patch.TotalPaidCents != nil {
+		t.Fatalf("foreign amounts accepted: %+v %v", patch, err)
+	}
+}

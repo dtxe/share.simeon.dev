@@ -1,7 +1,9 @@
 package intake
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/textproto"
@@ -95,7 +97,14 @@ func (s *Service) processIntake(ctx context.Context) error {
 		} else {
 			if preview != "" {
 				st := store.New(s.pool)
-				if err = st.SetReceiptImagePath(workCtx, j.billID, j.ownerID, preview); err != nil {
+				kind := "pdf_preview"
+				var digest []byte
+				if !bytes.HasPrefix(j.data, []byte("%PDF-")) && j.mime != "application/pdf" && len(input.Images) == 1 {
+					kind = "photo"
+					sum := sha256.Sum256(input.Images[0].Data)
+					digest = sum[:]
+				}
+				if _, err = st.SetReceipt(workCtx, j.billID, j.ownerID, preview, kind, digest); err != nil {
 					queueErr := s.enqueuePreviewDeletion(ctx, preview)
 					if queueErr != nil {
 						return errors.Join(err, queueErr)

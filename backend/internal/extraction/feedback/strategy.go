@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"share/backend/internal/extraction"
 	"share/backend/internal/llm"
@@ -69,7 +70,7 @@ func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (ext
 	firstAttempts[len(firstAttempts)-1].SubtotalMatched = &matched
 	firstAttempts[len(firstAttempts)-1].SubtotalDiffCents = &diffCents
 
-	if matched {
+	if currency := strings.TrimSpace(first.Receipt.Currency); matched || (currency != "" && !strings.EqualFold(currency, "USD")) {
 		return extraction.RunResult{
 			Receipt:           first.Receipt,
 			Attempts:          firstAttempts,
