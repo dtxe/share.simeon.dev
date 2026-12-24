@@ -1,6 +1,8 @@
 # Undo a deleted bill item
 
-Proposed first release for the owner’s bill workspace.
+Implemented for the owner’s bill workspace with migration 0019. Recovery starts
+with deletions made by the updated backend. Rolling back the migration discards
+pending recovery records and leaves active bill items intact.
 
 **Keep TanStack Query. Give each deletion a short-lived restore action in Postgres.**
 React only needs to track which action is pending and where to show it.
@@ -18,7 +20,7 @@ React only needs to track which action is pending and where to show it.
    disappears, move focus to a nearby row or the item entry field. Preserve
    native text undo in inputs.
 
-Proposed limits are **five recent deletions per bill, five minutes each**.
+The limits are **five recent deletions per bill, five minutes each**.
 Show the latest deletion in the footer for about ten seconds, pausing while
 focused or hovered. Keep all eligible actions under **Recently removed** in
 Receipt & items, newest first, even after deleting the last item or reloading.
@@ -43,10 +45,9 @@ if Share gains a multi-screen offline editor with a queue of unsaved commands.
 
 ### 1. Fix subtotal consistency independently
 
-Today `DeleteDish` skips subtotal recalculation, leaving
-`bill_sessions.subtotal_cents` stale. Calling the existing helper after deletion
-would fail to find the bill by dish ID. Its grouped sum also returns no row for
-an empty bill.
+Previously `DeleteDish` skipped subtotal recalculation, leaving
+`bill_sessions.subtotal_cents` stale. The old helper needed a live dish ID and
+its grouped sum returned no row for an empty bill.
 
 - Capture the owner-checked bill ID before deletion. Within one transaction,
   lock that bill, remove the item, then recompute by bill ID using
