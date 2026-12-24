@@ -513,6 +513,35 @@ containing the edit token and avoid granting the agent an owner session.
   Status must identify what already persisted. After a timeout, look up the
   operation or replay the same request ID before attempting a new write.
 
+## Muse compatibility
+
+**Private custom connector.** Start here for personal use. [Meta's Help
+Center](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/)
+confirms users can ask Muse to create a custom connector without directory
+review. It describes secure credential storage. It does not establish that
+Muse will accept this exact tool-input flow or transfer an attached image.
+Test both with disposable data before claiming support.
+
+**Directory listing.** The proposed paste flow conflicts with the public
+[Muse Connector Guidelines §4.4](https://platform.muse.ai/docs). They require
+secure handling of secrets and prohibit exposing them in prompts, tool
+descriptions, responses, URLs, analytics and logs. Share's edit link alone
+grants write access. The personal token also grants access, as do the
+returned `tabRef`, `accountRef` and upload ticket within their scopes. Moving
+the exchange to a tool argument still exposes the initial paste and the
+returned credentials. An endpoint containing the secret has the same problem.
+
+If pursuing a listing, use a secure connection flow outside chat. Bind
+access to the authenticated caller, so ordinary IDs in tool results confer
+no access by themselves. Keep upload authorization outside model-visible
+results. Section 5.4 mentions API keys and OAuth as examples. The public
+guidelines do not mandate OAuth alone. Document sharing effects and
+respect Muse's own approval prompts under §3. Supply a dedicated test
+account that works without interactive sign-in challenges under §5.5.
+The [platform terms](https://platform.muse.ai/terms) and
+[policies](https://platform.muse.ai/policies) require login and remain
+to be checked before submission.
+
 ## Delivery and acceptance
 
 1. **Prove the host path first.** Behind a disabled-by-default feature flag,
@@ -520,11 +549,7 @@ containing the edit token and avoid granting the agent an owner session.
    Muse and Dots separately. Record protocol version, connector setup,
    attachment transport, permissions, timeout and image-result support.
    Test [ChatGPT's no-auth configuration](https://developers.openai.com/api/docs/guides/custom-mcp-server)
-   for Dots. Separate private client testing from published connector
-   approval. [Muse Connector Guidelines §4.4](https://platform.muse.ai/docs)
-   restrict secrets in prompts, responses and URLs. Moving access to tool
-   inputs does not remove the authority of edit links, references or upload
-   tickets. A published integration would need a host-approved secure handoff.
+   for Dots. Test a private custom connector for Muse.
    Report unsupported paths explicitly. Implement only the transports proven
    on each host. A host passes autonomous upload only if the original
    attachment reaches Share without re-selection. Report picker-only support
