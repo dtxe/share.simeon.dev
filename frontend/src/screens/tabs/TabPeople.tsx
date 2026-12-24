@@ -6,7 +6,7 @@ import { AppHeader } from '../../components/AppHeader'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
-import { api, ApiError, type TabDetail } from '../../lib/api'
+import { api, ApiError, guestApi, type GuestTabDetail } from '../../lib/api'
 import { formatCents } from '../../lib/split'
 import { initialGroups, movePerson, rosterDisposition, sameNameConfirmedGroups } from './tabLogic'
 import { LoadingError } from './TabCommon'
@@ -18,7 +18,8 @@ export function TabPeople({ id }: { id: string }) {
   return <PeopleEditor key={id} id={id} initialTab={query.data} />
 }
 
-function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail }) {
+export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initialTab: GuestTabDetail; guestToken?: string }) {
+  const back = guestToken ? '/' : `/tab/${id}`
   const [, navigate] = useLocation()
   const search = useSearch()
   const focusPerson = new URLSearchParams(search).get('person')
@@ -34,8 +35,11 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
   const [combineTarget, setCombineTarget] = useState<number | null>(null)
   useUnsavedWarning(dirty || combining !== null)
   const save = useMutation({
-    mutationFn: () => api.saveTabPeople(id, snapshot.revision, groups.filter(group => group.personIds.length).map(({ id: groupId, name, personIds }) => ({ id: groupId, name: name.trim(), personIds }))),
-    onSuccess: () => { if (!active()) return; setDirty(false); void qc.invalidateQueries({ queryKey: ['tabs'] }); navigate(`/tab/${id}`) },
+    mutationFn: () => {
+      const people = groups.filter(group => group.personIds.length).map(({ id: groupId, name, personIds }) => ({ id: groupId, name: name.trim(), personIds }))
+      return guestToken ? guestApi(guestToken).saveTabPeople(snapshot.revision, people) : api.saveTabPeople(id, snapshot.revision, people)
+    },
+    onSuccess: () => { if (!active()) return; setDirty(false); void qc.invalidateQueries({ queryKey: ['tabs'] }); navigate(back) },
   })
   const rosterState = rosterDisposition(snapshot.revision, initialTab.revision, touched, save.isPending)
   useEffect(() => {
@@ -56,8 +60,8 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
   const change = () => { setDirty(true); setTouched(true) }
   const hasPeople = groups.some(group => group.personIds.length > 0)
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-28">
-    <AppHeader />
-    <Button disabled={save.isPending} variant="ghost" className="self-start" onClick={() => { if ((!dirty && combining === null) || window.confirm('Discard unsaved person changes?')) navigate(`/tab/${id}`) }}>← Tab</Button>
+    {!guestToken && <AppHeader />}
+    <Button disabled={save.isPending} variant="ghost" className="self-start" onClick={() => { if ((!dirty && combining === null) || window.confirm('Discard unsaved person changes?')) navigate(back) }}>← Tab</Button>
     <h1 className="text-lg font-semibold">Check people</h1>
     {rosterState === 'warn' && <div role="status" className="text-warning">This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster. Return to the Tab and check the current people before trying again.</div>}
     {!hasPeople && <p className={card}>There are no people to check. Add people to a bill, then return here.</p>}
@@ -94,6 +98,6 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
       </section>
     })}
     {save.isError && <div role="alert" className="text-warning">{save.error instanceof ApiError && save.error.status === 409 ? 'This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster.' : errorText(save.error)}</div>}
-    {hasPeople && <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">{pendingQuestions.length > 0 && <p className="text-sm">{pendingQuestions.length} {pendingQuestions.length === 1 ? 'match' : 'matches'} to check</p>}{combining !== null && <p className="text-sm">Finish or cancel the combination above before saving.</p>}<Button className="w-full" disabled={save.isPending || combining !== null || rosterState === 'warn' || pendingQuestions.length > 0 || groups.some(group => group.personIds.length > 0 && !group.name.trim())} onClick={() => dirty ? save.mutate() : navigate(`/tab/${id}`)}>{save.isPending ? 'Saving…' : !dirty ? 'Back to Tab' : snapshot.billPeople.some(person => !person.tabPersonId) ? 'Confirm people' : 'Save changes'}</Button></div>}
+    {hasPeople && <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">{pendingQuestions.length > 0 && <p className="text-sm">{pendingQuestions.length} {pendingQuestions.length === 1 ? 'match' : 'matches'} to check</p>}{combining !== null && <p className="text-sm">Finish or cancel the combination above before saving.</p>}<Button className="w-full" disabled={save.isPending || combining !== null || rosterState === 'warn' || pendingQuestions.length > 0 || groups.some(group => group.personIds.length > 0 && !group.name.trim())} onClick={() => dirty ? save.mutate() : navigate(back)}>{save.isPending ? 'Saving…' : !dirty ? 'Back to Tab' : snapshot.billPeople.some(person => !person.tabPersonId) ? 'Confirm people' : 'Save changes'}</Button></div>}
   </main>
 }

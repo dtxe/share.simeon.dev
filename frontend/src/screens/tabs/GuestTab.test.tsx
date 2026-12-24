@@ -1,0 +1,80 @@
+import { expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Router } from 'wouter'
+import { memoryLocation } from 'wouter/memory-location'
+import App from '../../App'
+import { guestApi } from '../../lib/api'
+
+const prefix = '/api/tab-edit/te_invite'
+const tab = {
+  id: 'trip', title: 'Trip', notes: null, revision: 'v1', bills: [], people: [], billPeople: [], suggestedPeople: [],
+  totals: { pendingPeopleCount: 0, allocatedCents: 0, allocationGapCents: 0, pendingCents: 0, knownTotalPaidCents: 0 },
+}
+const bill = { id: 'one', title: 'Lunch', subtotalCents: 0, totalPaidCents: null, missingTotal: true, allocationGapCents: 0, unassignedDishCount: 0 }
+
+it('creates bills lazily, edits an existing bill and stays inside the guest link', async () => {
+  const paths: string[] = []
+  const bills: typeof bill[] = []
+  const fetch = vi.spyOn(window, 'fetch').mockImplementation(async (url, init) => {
+    const path = String(url)
+    paths.push(path)
+    if (path === prefix) return Response.json({ ...tab, bills })
+    if (path === prefix + '/sessions') {
+      bills.push({ ...bill })
+      return Response.json({ id: bill.id })
+    }
+    if (path === prefix + '/sessions/one') {
+      if (init?.method === 'PATCH') {
+        bills[0].title = JSON.parse(String(init.body)).title
+        return new Response(null, { status: 204 })
+      }
+      return Response.json({ session: bills[0], people: [], dishes: [], portions: [] })
+    }
+    if (path.endsWith('/dishes')) return Response.json({ id: 'tea' })
+    throw new Error('Unexpected path')
+  })
+  const user = userEvent.setup()
+  const location = memoryLocation({ path: '/edit/te_invite', record: true })
+  render(<Router hook={location.hook}><App /></Router>)
+  await user.click(await screen.findByRole('button', { name: 'Add receipt' }))
+  expect(paths).toEqual([prefix])
+  await user.type(screen.getByLabelText('Item name'), 'Tea')
+  await user.type(screen.getByLabelText('Price ($)'), '3.20')
+  await user.click(screen.getByRole('button', { name: 'Add item' }))
+  await screen.findByRole('heading', { name: 'Lunch' })
+  expect(location.history.at(-1)).toBe('/edit/te_invite/bill/one')
+  await user.click(screen.getByRole('button', { name: 'Back to Tab' }))
+  await user.click(await screen.findByRole('link', { name: /Lunch/ }))
+  const rename = await screen.findByRole('button', { name: 'Rename' })
+  await waitFor(() => expect(rename).toHaveProperty('disabled', false))
+  await user.click(rename)
+  await user.clear(screen.getByLabelText('Bill name'))
+  await user.type(screen.getByLabelText('Bill name'), 'Cafe')
+  await user.click(screen.getByRole('button', { name: 'Save name' }))
+  await screen.findByRole('heading', { name: 'Cafe' })
+  expect(paths.filter(path => path === prefix + '/sessions')).toHaveLength(1)
+  expect(paths).toContain(prefix + '/sessions/one/dishes')
+  expect(paths.every(path => path.startsWith(prefix))).toBe(true)
+  for (const [, init] of fetch.mock.calls) expect(init?.credentials).toBe('omit')
+})
+
+it('uses the edit link for uploads and scans without sending the browser session', async () => {
+  const fetch = vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ items: [] }))
+  const editor = guestApi('te_invite')
+  await editor.uploadReceipt('one', new File(['photo'], 'a.jpg'))
+  await editor.extract('one')
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([editor.receiptUrl('one'), prefix + '/sessions/one/extract'])
+  for (const [, init] of fetch.mock.calls) {
+    expect(init?.credentials).toBe('omit')
+    expect(init?.headers).toHaveProperty('X-Requested-With')
+  }
+})
+
+it('does not offer editing when a guest link is revoked', async () => {
+  vi.spyOn(window, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
+  const { hook } = memoryLocation({ path: '/edit/te_invite/new' })
+  render(<Router hook={hook}><App /></Router>)
+  expect(await screen.findByText('This edit link is no longer available')).toBeTruthy()
+  expect(screen.queryByText('Add item')).toBeNull()
+})

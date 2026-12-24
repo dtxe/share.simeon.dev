@@ -1,3 +1,4 @@
+import { GuestTab } from './screens/tabs/GuestTab'
 import { Redirect, Route, Switch } from 'wouter'
 import BillWorkspace from './screens/BillWorkspace'
 import SettleScreen from './screens/Settle'
@@ -15,6 +16,7 @@ export default function App() {
       <Route path="/tab/:id/people" component={TabPeopleScreen} />
       <Route path="/tab/:id" component={TabScreen} />
       <Route path="/t/:token" component={PublicTabScreen} />
+      <Route path="/edit/:token" nest>{p => <GuestTab key={p.token} token={p.token} />}</Route>
       <Route path="/history" component={HistoryScreen} />
       <Route path="/email-link" component={EmailLink} />
       <Route path="/s/:token" component={SharedView} />
