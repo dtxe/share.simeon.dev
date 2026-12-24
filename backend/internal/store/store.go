@@ -293,20 +293,13 @@ func (s *Store) AddPerson(ctx context.Context, sessionID, ownerUserID, name stri
 
 // DeletePerson removes a person from a bill the caller owns (cascades their portions).
 func (s *Store) DeletePerson(ctx context.Context, personID, ownerUserID string) error {
-	tag, err := s.Pool.Exec(ctx, `
-		DELETE FROM people
-		USING bill_sessions
-		WHERE people.session_id = bill_sessions.id
-		  AND people.id = $1
-		  AND bill_sessions.owner_user_id = $2
-	`, personID, ownerUserID)
-	if err != nil {
+	return s.withBillLock(ctx, ownerUserID, billForPerson, personID, func(tx pgx.Tx, billID string) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM people WHERE id=$1 AND session_id=$2`, personID, billID)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 func (s *Store) RenamePerson(ctx context.Context, personID, ownerUserID, name string) error {
@@ -397,57 +390,59 @@ type NewDish struct {
 	Source         string // "manual" | "llm_extracted"
 }
 
-// ReplaceDishes deletes all existing dishes (and their portions, via
-// cascade) and inserts the given list — used both for manual entry and for
-// accepting a reviewed/edited LLM extraction. Recomputes subtotal_cents.
-func (s *Store) ReplaceDishes(ctx context.Context, sessionID, ownerUserID string, dishes []NewDish) ([]Dish, error) {
-	if _, err := s.GetSession(ctx, sessionID, ownerUserID); err != nil {
-		return nil, err
-	}
+// All item, assignment and person-removal transactions take the bill lock
+// first. Resolve the owner and lock in one query, then recheck the child in
+// the next statement since it may have disappeared while waiting.
+const (
+	billByID      = `$1`
+	billForDish   = `(SELECT session_id FROM dishes WHERE id=$1)`
+	billForPerson = `(SELECT session_id FROM people WHERE id=$1)`
+)
 
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	if _, err := tx.Exec(ctx, `DELETE FROM dishes WHERE session_id = $1`, sessionID); err != nil {
-		return nil, err
-	}
-
-	out := make([]Dish, 0, len(dishes))
-	var subtotal int64
-	for i, d := range dishes {
-		source := d.Source
-		if source == "" {
-			source = "manual"
-		}
-		var dish Dish
-		dish.SessionID = sessionID
-		dish.Name = d.Name
-		dish.UnitPriceCents = d.UnitPriceCents
-		dish.Quantity = 1
-		dish.Source = source
-		dish.SortOrder = i
-		err := tx.QueryRow(ctx, `
-			INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
-			VALUES ($1, $2, $3, 1, $4, $5)
-			RETURNING id::text
-		`, sessionID, d.Name, d.UnitPriceCents, i, source).Scan(&dish.ID)
+func (s *Store) withBillLock(ctx context.Context, owner, lookup, id string, fn func(pgx.Tx, string) error) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var billID string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id=`+lookup+` AND owner_user_id=$2 FOR UPDATE`, id, owner).Scan(&billID)
 		if err != nil {
-			return nil, err
+			return noRows(err)
 		}
-		subtotal += d.UnitPriceCents
-		out = append(out, dish)
-	}
+		return fn(tx, billID)
+	})
+}
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE bill_sessions SET subtotal_cents = $2, updated_at = now() WHERE id = $1
-	`, sessionID, subtotal); err != nil {
-		return nil, err
-	}
+// ReplaceDishes replaces the whole item list, including its assignments.
+func (s *Store) ReplaceDishes(ctx context.Context, sessionID, ownerUserID string, dishes []NewDish) ([]Dish, error) {
+	out := make([]Dish, 0, len(dishes))
+	err := s.withBillLock(ctx, ownerUserID, billByID, sessionID, func(tx pgx.Tx, sessionID string) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM dishes WHERE session_id = $1`, sessionID); err != nil {
+			return err
+		}
 
-	if err := tx.Commit(ctx); err != nil {
+		for i, d := range dishes {
+			source := d.Source
+			if source == "" {
+				source = "manual"
+			}
+			var dish Dish
+			dish.SessionID = sessionID
+			dish.Name = d.Name
+			dish.UnitPriceCents = d.UnitPriceCents
+			dish.Quantity = 1
+			dish.Source = source
+			dish.SortOrder = i
+			err := tx.QueryRow(ctx, `
+				INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
+				VALUES ($1, $2, $3, 1, $4, $5)
+				RETURNING id::text
+			`, sessionID, d.Name, d.UnitPriceCents, i, source).Scan(&dish.ID)
+			if err != nil {
+				return err
+			}
+			out = append(out, dish)
+		}
+		return recalculateSubtotal(ctx, tx, sessionID)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -485,9 +480,6 @@ func (s *Store) listDishesUnchecked(ctx context.Context, sessionID string) ([]Di
 // any existing dish or its portions — unlike ReplaceDishes, which is
 // reserved for the extraction bulk-replace path.
 func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d NewDish) (*Dish, error) {
-	if _, err := s.GetSession(ctx, sessionID, ownerUserID); err != nil {
-		return nil, err
-	}
 	source := d.Source
 	if source == "" {
 		source = "manual"
@@ -498,87 +490,75 @@ func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d Ne
 	dish.UnitPriceCents = d.UnitPriceCents
 	dish.Quantity = 1
 	dish.Source = source
-	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
-		VALUES ($1, $2, $3, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM dishes WHERE session_id = $1), $4)
-		RETURNING id::text, sort_order
-	`, sessionID, d.Name, d.UnitPriceCents, source).Scan(&dish.ID, &dish.SortOrder)
+	err := s.withBillLock(ctx, ownerUserID, billByID, sessionID, func(tx pgx.Tx, billID string) error {
+		err := tx.QueryRow(ctx, `
+			INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
+			VALUES ($1, $2, $3, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM dishes WHERE session_id = $1), $4)
+			RETURNING id::text, sort_order
+		`, billID, d.Name, d.UnitPriceCents, source).Scan(&dish.ID, &dish.SortOrder)
+		if err != nil {
+			return err
+		}
+		return recalculateSubtotal(ctx, tx, billID)
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.recalculateSubtotalForDish(ctx, dish.ID); err != nil {
 		return nil, err
 	}
 	return &dish, nil
 }
 
-// UpsertPortion sets (dishID, personID)'s share count. Scoped to a dish that
-// belongs to a session the caller owns, AND to a person in that same
-// session — otherwise a known person UUID from a different user's bill
-// could be cross-linked in via IDOR.
+// UpsertPortion requires both the dish and person to belong to the locked bill.
 func (s *Store) UpsertPortion(ctx context.Context, dishID, personID, ownerUserID string, shares float64) error {
-	tag, err := s.Pool.Exec(ctx, `
-		INSERT INTO portions (dish_id, person_id, shares)
-		SELECT $1, $2, $4
-		FROM dishes
-		JOIN bill_sessions ON bill_sessions.id = dishes.session_id
-		JOIN people ON people.id = $2 AND people.session_id = dishes.session_id
-		WHERE dishes.id = $1 AND bill_sessions.owner_user_id = $3
-		ON CONFLICT (dish_id, person_id) DO UPDATE SET shares = $4, updated_at = now()
-	`, dishID, personID, ownerUserID, shares)
-	if err != nil {
+	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO portions (dish_id,person_id,shares)
+			SELECT d.id,p.id,$4 FROM dishes d JOIN people p ON p.session_id=d.session_id
+			WHERE d.id=$1 AND p.id=$2 AND d.session_id=$3
+			ON CONFLICT (dish_id,person_id) DO UPDATE SET shares=$4,updated_at=now()
+		`, dishID, personID, billID, shares)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 func (s *Store) UpdateDish(ctx context.Context, dishID, ownerUserID string, name *string, unitPriceCents *int64) error {
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE dishes SET
-		  name = COALESCE($3, name),
-		  unit_price_cents = COALESCE($4, unit_price_cents)
-		FROM bill_sessions
-		WHERE dishes.session_id = bill_sessions.id
-		  AND dishes.id = $1 AND bill_sessions.owner_user_id = $2
-	`, dishID, ownerUserID, name, unitPriceCents)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return s.recalculateSubtotalForDish(ctx, dishID)
+	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE dishes SET name=COALESCE($3,name),unit_price_cents=COALESCE($4,unit_price_cents)
+			WHERE id=$1 AND session_id=$2
+		`, dishID, billID, name, unitPriceCents)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return recalculateSubtotal(ctx, tx, billID)
+	})
 }
 
 func (s *Store) DeleteDish(ctx context.Context, dishID, ownerUserID string) error {
-	tag, err := s.Pool.Exec(ctx, `
-		DELETE FROM dishes
-		USING bill_sessions
-		WHERE dishes.session_id = bill_sessions.id
-		  AND dishes.id = $1 AND bill_sessions.owner_user_id = $2
-	`, dishID, ownerUserID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM dishes WHERE id=$1 AND session_id=$2`, dishID, billID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return recalculateSubtotal(ctx, tx, billID)
+	})
 }
 
-func (s *Store) recalculateSubtotalForDish(ctx context.Context, dishID string) error {
-	_, err := s.Pool.Exec(ctx, `
-		UPDATE bill_sessions SET subtotal_cents = sub.total, updated_at = now()
-		FROM (
-			SELECT session_id, COALESCE(SUM(ROUND(unit_price_cents * quantity)), 0)::bigint AS total
-			FROM dishes WHERE session_id = (SELECT session_id FROM dishes WHERE id = $1)
-			GROUP BY session_id
-		) sub
-		WHERE bill_sessions.id = sub.session_id
-	`, dishID)
+func recalculateSubtotal(ctx context.Context, tx pgx.Tx, billID string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE bill_sessions SET subtotal_cents = (
+			SELECT COALESCE(SUM(ROUND(unit_price_cents * quantity)),0)::bigint
+			FROM dishes WHERE session_id=$1
+		),updated_at=clock_timestamp() WHERE id=$1
+    `, billID)
 	return err
 }
 
