@@ -7,7 +7,7 @@ import { Badge } from '../../components/ui/Badge'
 import type { TabTotals } from '../../lib/api'
 import { card, errorText } from './tabStyles'
 import { formatCents } from '../../lib/split'
-import { billFixHref, billIssues, knownPersonAmount, plural, totalExclusionCopy, type DisplayBill } from './tabPresentation'
+import { billFixHref, billIssues, billTotalNote, knownPersonAmount, plural, type DisplayBill } from './tabPresentation'
 
 export function LoadingError({ error, retry }: { error: unknown; retry: () => void }) {
   return <main className="mx-auto max-w-md p-6">{error ? <><p role="alert">{errorText(error)}</p><Button variant="secondary" onClick={retry}>Try again</Button></> : <p>Loading Tab…</p>}</main>
@@ -24,7 +24,6 @@ export function PersonMoney({ amount, provisional = false }: { amount: number | 
 
 export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: DisplayBill[] }) {
   if (!bills.length) return null
-  const exclusions = totalExclusionCopy(bills)
   const amount = knownPersonAmount(totals.allocatedCents, bills)
   return <section className="space-y-1 text-sm text-foreground-muted" aria-label="Total shared">
     <div className="flex flex-wrap items-center gap-2">
@@ -32,22 +31,11 @@ export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: Dis
       {!totals.complete && <Badge tone="attention">So far</Badge>}
       <span className="ml-auto font-receipt tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</span>
     </div>
-    {exclusions && <p>{exclusions}</p>}
+    {bills.map(bill => {
+      const note = billTotalNote(bill)
+      return note && <p key={bill.id ?? bill.key} className="break-words">{note}</p>
+    })}
   </section>
-}
-
-export function TabCalculationDetails({ totals }: { totals: TabTotals }) {
-  return <details className="border-t border-dashed border-border pt-2 text-sm">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-foreground-muted [&::-webkit-details-marker]:hidden">
-        How totals add up <ChevronDown size={16} aria-hidden="true" />
-      </summary>
-      <dl className="space-y-2 pb-1">
-        <div className="flex justify-between gap-3"><dt>Bill totals entered</dt><dd className="font-receipt">{formatCents(totals.knownTotalPaidCents)}</dd></div>
-        <div className="flex justify-between gap-3"><dt>Shares shown below</dt><dd className="font-receipt">{formatCents(totals.allocatedCents)}</dd></div>
-        {totals.allocationGapCents !== 0 && <div className="flex justify-between gap-3"><dt>{totals.allocationGapCents > 0 ? 'Still to split' : 'Shares above bill totals'}</dt><dd className="font-receipt">{formatCents(Math.abs(totals.allocationGapCents))}</dd></div>}
-        {totals.pendingCents !== 0 && <div><div className="flex justify-between gap-3"><dt>Shown as separate people</dt><dd className="font-receipt">{formatCents(totals.pendingCents)}</dd></div><p className="mt-1 text-xs text-foreground-muted">Included above, but the person still needs to be confirmed.</p></div>}
-      </dl>
-    </details>
 }
 
 export function TabIssues({ totals, bills, tabId, onReviewPeople }: {

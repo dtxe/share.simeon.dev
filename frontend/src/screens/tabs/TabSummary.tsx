@@ -13,7 +13,7 @@ import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
 import { api, ApiError, type TabDetail, type TabPaymentChange } from '../../lib/api'
 import { AddBills, BillAccessNote } from './AddBills'
 import { ConfirmPerson, PendingPerson } from './ConfirmPerson'
-import { LoadingError, PersonMoney, TabCalculationDetails, TabIssues, TabPersonCard, TabTotalsCard } from './TabCommon'
+import { LoadingError, PersonMoney, TabIssues, TabPersonCard, TabTotalsCard } from './TabCommon'
 import { knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
 import { card, errorText, field } from './tabStyles'
 
@@ -235,13 +235,10 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
       <hr className="border-border" />
     </>}
     <TabPayments tab={tab} write={payment} />
-    {tab.bills.length > 0 && <>
-      <TabCalculationDetails totals={tab.totals} />
-      <div className="fixed inset-x-0 bottom-0 z-10 mx-auto flex max-w-md gap-2 border-t border-border bg-background p-4">
-        {pendingPeople.length > 0 && <Button variant="secondary" className="flex-1" disabled={payment.isPending} onClick={reviewPeople}>Review people<Badge>{pendingPeople.length}</Badge></Button>}
-        <Button className="flex-1" disabled={shareBusy || payment.isPending} onClick={() => openSharing('view')}><Share2 size={16} aria-hidden="true" />Share Tab</Button>
-      </div>
-    </>}
+    {tab.bills.length > 0 && <div className="fixed inset-x-0 bottom-0 z-10 mx-auto flex max-w-md gap-2 border-t border-border bg-background p-4">
+      {pendingPeople.length > 0 && <Button variant="secondary" className="flex-1" disabled={payment.isPending} onClick={reviewPeople}>Review people<Badge>{pendingPeople.length}</Badge></Button>}
+      <Button className="flex-1" disabled={shareBusy || payment.isPending} onClick={() => openSharing('view')}><Share2 size={16} aria-hidden="true" />Share Tab</Button>
+    </div>}
     <ConfirmPerson tab={tab} personId={confirmPerson} onClose={() => setConfirmPerson(null)} onConfirmed={setNotice} />
     <ShareLinkDrawer open={shareOpen} onOpenChange={setShareOpen} title="Share this Tab"
       accessOptions={<SegmentedControl aria-label="Link access" value={access} onChange={openSharing} options={[{ value: 'view', label: 'View only' }, { value: 'edit', label: 'Can edit' }]} />}

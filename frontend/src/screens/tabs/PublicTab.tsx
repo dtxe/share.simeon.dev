@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Section } from '../../components/ui/Section'
 import { api, ApiError } from '../../lib/api'
-import { BalanceList, BillStatus, PersonMoney, TabCalculationDetails, TabPersonCard, TabTotalsCard } from './TabCommon'
+import { BalanceList, BillStatus, PersonMoney, TabPersonCard, TabTotalsCard } from './TabCommon'
 import { billIssues, knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
 import { card } from './tabStyles'
 
@@ -48,7 +48,6 @@ export function PublicTab({ token }: { token: string }) {
       <Section title="Bills" summary={<Badge>{plural(tab.bills.length, 'bill')}</Badge>} open={billsOpen} onToggle={() => setBillsExpanded(!billsOpen)}>
         <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.key} bill={bill} owner={false} receiptUrl={bill.receiptKey ? api.publicTabReceiptUrl(token, bill.receiptKey) : undefined}>{bill.payerName && <p className="break-words text-sm text-primary">Paid by {bill.payerName}</p>}</BillStatus>)}</div>
       </Section>
-      <TabCalculationDetails totals={tab.totals} />
     </>}
     <footer className="space-y-2 border-t border-dashed border-border pt-3 text-xs text-foreground-muted">
       <div className="flex items-center justify-between gap-3"><p>Checked {new Date(query.dataUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</p><Button variant="ghost" disabled={query.isFetching} onClick={() => void query.refetch()}><RefreshCw size={14} aria-hidden="true" />{query.isFetching ? 'Checking…' : 'Refresh'}</Button></div>

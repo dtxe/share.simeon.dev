@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
 import { ApiError, guestApi, type GuestTabDetail } from '../../lib/api'
 import BillWorkspace from '../BillWorkspace'
-import { BalanceList, LoadingError, PersonMoney, TabCalculationDetails, TabTotalsCard } from './TabCommon'
+import { BalanceList, LoadingError, PersonMoney, TabTotalsCard } from './TabCommon'
 import { PeopleEditor } from './TabPeople'
 import { billFixHref, billIssues, knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
 import { card, errorText, field } from './tabStyles'
@@ -104,7 +104,6 @@ function GuestSummary({ token, tab }: { token: string; tab: GuestTabDetail }) {
         return <div key={person.id} className="flex justify-between gap-2"><span>{person.name}</span><PersonMoney amount={knownPersonAmount(person.owedCents, bills)} provisional={personHasOpenAmounts(bills)} /></div>
       })}
     </>}
-    {!!tab.bills.length && <TabCalculationDetails totals={tab.totals} />}
     <div className="fixed inset-x-0 bottom-0 mx-auto max-w-md border-t border-border bg-background p-4">
       <Button className="w-full" disabled={tab.bills.length >= 50} onClick={() => navigate('/new')}><Plus size={17} />{tab.bills.length >= 50 ? '50-bill limit reached' : 'Add receipt'}</Button>
     </div>
