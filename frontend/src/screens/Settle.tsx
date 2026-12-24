@@ -125,7 +125,7 @@ export default function SettleScreen() {
 
   const subtotalCents = breakdown.session.subtotalCents
   const totalPaidCents = breakdown.session.totalPaidCents
-  const taxTip = totalPaidCents != null ? totalPaidCents - subtotalCents : null
+  const adjustment = totalPaidCents != null ? totalPaidCents - subtotalCents : null
   const readiness = splitReadiness(result, dishes.length, people.length, totalPaidCents)
 
   const suggestion = session
@@ -147,10 +147,10 @@ export default function SettleScreen() {
           <span className="text-foreground-muted">Subtotal</span>
           <span>{formatCents(subtotalCents)}</span>
         </div>
-        {taxTip != null && (
+        {adjustment != null && (
           <div className="flex justify-between border-t border-dashed border-border pt-1">
-            <span className="text-foreground-muted">{taxTip >= 0 ? 'Taxes & tip' : 'Discount'}</span>
-            <span>{formatCents(taxTip)}</span>
+            <span className="text-foreground-muted">{adjustment >= 0 ? 'Tax, fees & tip' : 'Discount'}</span>
+            <span>{formatCents(adjustment)}</span>
           </div>
         )}
         <div className="flex justify-between border-t border-dashed border-border pt-1 text-base font-semibold">
@@ -166,7 +166,7 @@ export default function SettleScreen() {
       <div className="flex flex-col gap-2">
         {people.map((p, i) => {
           const owed = result?.people.find((r) => r.personId === p.id)?.owedCents ?? 0
-          return <PersonBreakdownCard key={p.id} person={p} owedCents={owed} dishes={dishes} portions={portions} adjustmentCents={taxTip} defaultOpen={i === 0} />
+          return <PersonBreakdownCard key={p.id} person={p} owedCents={owed} dishes={dishes} portions={portions} adjustmentCents={adjustment} defaultOpen={i === 0} />
         })}
       </div>
 

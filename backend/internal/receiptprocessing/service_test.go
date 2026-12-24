@@ -18,6 +18,25 @@ import (
 	"share/backend/internal/store"
 )
 
+func TestValidatedReceiptIncludesFeesOnce(t *testing.T) {
+	receipt := llm.ExtractedReceipt{
+		Items:         []llm.ExtractedItem{{Name: "Lunch", PriceCents: 2000, Quantity: 1}},
+		SubtotalCents: 2000, FeesCents: 100, TipCents: 400,
+	}
+	for _, tc := range []struct{ charged, want int64 }{{2700, 2700}, {0, 2500}} {
+		receipt.TotalPaidCents = tc.charged
+		dishes, patch, err := validatedReceipt(receipt)
+		if err != nil || len(dishes) != 1 || dishes[0].UnitPriceCents != 2000 || patch.TotalPaidCents == nil || *patch.TotalPaidCents != tc.want {
+			t.Fatalf("charged=%d: dishes=%+v patch=%+v err=%v", tc.charged, dishes, patch, err)
+		}
+	}
+	receipt.TotalPaidCents = 0
+	receipt.SubtotalCents = 2200
+	if _, patch, err := validatedReceipt(receipt); err != nil || patch.TotalPaidCents != nil {
+		t.Fatalf("unexpected total with unreconciled fees: patch=%+v err=%v", patch, err)
+	}
+}
+
 func TestValidatedReceipt(t *testing.T) {
 	receipt := llm.ExtractedReceipt{RestaurantName: strings.Repeat("é", 80), Date: "2026-07-01", SubtotalCents: 1200, TipCents: 200, Items: []llm.ExtractedItem{{Name: "tea", PriceCents: 200, Quantity: 2.504}, {Name: "discount", PriceCents: -100, Quantity: 1}}}
 	dishes, patch, err := validatedReceipt(receipt)

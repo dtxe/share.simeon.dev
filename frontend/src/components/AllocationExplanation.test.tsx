@@ -9,7 +9,7 @@ it('keeps calculation details available on demand', () => {
   const summary = screen.getByText('How is this calculated?')
   const details = summary.closest('details')
   expect(details?.open).toBe(false)
-  expect(details?.contains(screen.getByText(/Tax, tip and discounts/))).toBe(true)
+  expect(details?.contains(screen.getByText(/Tax, fees, tip and discounts/))).toBe(true)
   fireEvent.click(summary)
   expect(details?.open).toBe(true)
   expect(details?.textContent).toContain('differ by a cent')

@@ -15,7 +15,7 @@ it('syncs a clean saved editor with newer server totals even while collapsed', a
   }
   const view = render(<Harness paid={1000} />)
   const user = userEvent.setup()
-  const input = screen.getByLabelText('Total paid, including tax and tip ($)') as HTMLInputElement
+  const input = screen.getByLabelText('Total paid, including tax, fees and tip ($)') as HTMLInputElement
   await user.clear(input)
   await user.type(input, '12.00')
   fireEvent.blur(input)
@@ -33,7 +33,7 @@ it('does not overwrite a newer total while there is a genuine unsaved conflict',
   const save = vi.fn().mockResolvedValue(undefined)
   const view = render(<TotalPaidSection subtotalCents={1000} totalPaidCents={1000} onSave={save} />)
   const user = userEvent.setup()
-  const input = screen.getByLabelText('Total paid, including tax and tip ($)') as HTMLInputElement
+  const input = screen.getByLabelText('Total paid, including tax, fees and tip ($)') as HTMLInputElement
   await user.clear(input)
   await user.type(input, '12.00')
   view.rerender(<TotalPaidSection subtotalCents={1000} totalPaidCents={2000} onSave={save} />)
@@ -50,7 +50,7 @@ it('can explicitly discard an edit without blur starting an unwanted save', asyn
   const save = vi.fn().mockResolvedValue(undefined)
   render(<TotalPaidSection subtotalCents={1000} totalPaidCents={1000} onSave={save} />)
   const user = userEvent.setup()
-  const input = screen.getByLabelText('Total paid, including tax and tip ($)') as HTMLInputElement
+  const input = screen.getByLabelText('Total paid, including tax, fees and tip ($)') as HTMLInputElement
   await user.clear(input)
   await user.type(input, '12.00')
   await user.click(screen.getByRole('button', { name: 'Use saved total' }))
@@ -62,8 +62,8 @@ it('allows overwriting a conflict only through an explicit choice', async () => 
   const save = vi.fn().mockResolvedValue(undefined)
   const view = render(<TotalPaidSection subtotalCents={1000} totalPaidCents={1000} onSave={save} />)
   const user = userEvent.setup()
-  await user.clear(screen.getByLabelText('Total paid, including tax and tip ($)'))
-  await user.type(screen.getByLabelText('Total paid, including tax and tip ($)'), '12.00')
+  await user.clear(screen.getByLabelText('Total paid, including tax, fees and tip ($)'))
+  await user.type(screen.getByLabelText('Total paid, including tax, fees and tip ($)'), '12.00')
   view.rerender(<TotalPaidSection subtotalCents={1000} totalPaidCents={2000} onSave={save} />)
   await user.click(screen.getByRole('button', { name: 'Save my total instead' }))
   await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(1200))

@@ -251,6 +251,7 @@ export const api = {
       restaurantName?: string
       date?: string
       subtotalCents?: number
+      feesCents?: number
       tipCents?: number
       totalPaidCents?: number
       items: { name: string; priceCents: number }[]

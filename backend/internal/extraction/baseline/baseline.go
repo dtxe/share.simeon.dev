@@ -72,7 +72,6 @@ func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (ext
 		}, err
 	}
 
-	matched, diffCents := extraction.CheckSubtotal(result.Receipt.Items, result.Receipt.SubtotalCents)
 	callResults := result.Attempts
 	if len(callResults) == 0 {
 		raw := result.RawResponse
@@ -81,6 +80,8 @@ func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (ext
 		}
 		callResults = []llm.Attempt{{RawResponse: raw, Usage: result.Usage}}
 	}
+	extraction.ExcludeFees(&result.Receipt)
+	matched, diffCents := extraction.CheckSubtotal(result.Receipt.Items, result.Receipt.SubtotalCents)
 	attempts := make([]extraction.Attempt, 0, len(callResults))
 	for i, call := range callResults {
 		var callErr error

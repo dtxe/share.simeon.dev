@@ -23,7 +23,11 @@ func TestRunReportsSuccessfulAttempt(t *testing.T) {
 	strategy := New(fakeProvider{result: &llm.Result{
 		Receipt: llm.ExtractedReceipt{
 			SubtotalCents: 500,
-			Items:         []llm.ExtractedItem{{Name: "item", PriceCents: 500, Quantity: 1}},
+			Items: []llm.ExtractedItem{
+				{Name: "item", PriceCents: 500, Quantity: 1},
+				{Name: "SF Mandate 5%", PriceCents: 25, Quantity: 1},
+			},
+			TotalPaidCents: 575,
 		},
 		Usage: llm.Usage{PromptTokens: 1000, CompletionTokens: 1000},
 	}}, "fake-model", 1, 1)
@@ -44,6 +48,9 @@ func TestRunReportsSuccessfulAttempt(t *testing.T) {
 	}
 	if attempt.SubtotalMatched == nil || !*attempt.SubtotalMatched {
 		t.Fatalf("attempt subtotal match = %v, want true", attempt.SubtotalMatched)
+	}
+	if len(result.Receipt.Items) != 1 || result.Receipt.FeesCents != 25 || result.Receipt.TotalPaidCents != 575 {
+		t.Fatalf("unexpected receipt: %+v", result.Receipt)
 	}
 	if len(attempt.RawJSON) == 0 {
 		t.Fatal("attempt raw JSON is empty")

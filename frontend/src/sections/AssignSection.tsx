@@ -145,7 +145,7 @@ export function AssignSection({
                   <div className="flex flex-col gap-2 border-t border-dashed border-border p-3">
                     {totalForPreview !== subtotal && (
                       <span className="text-xs text-foreground-muted">
-                        {totalForPreview > subtotal ? 'Items before tax and tip' : 'Items before discount'}
+                        {totalForPreview > subtotal ? 'Items before tax, fees and tip' : 'Items before discount'}
                       </span>
                     )}
                     {dishes.map((d) => {

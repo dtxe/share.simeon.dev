@@ -1,10 +1,43 @@
 package extraction
 
 import (
+	"slices"
 	"testing"
 
 	"share/backend/internal/llm"
 )
+
+func TestExcludeFees(t *testing.T) {
+	purchases := []llm.ExtractedItem{
+		{Name: "Tri Tip", PriceCents: 1900, Quantity: 1},
+		{Name: "Coffee", PriceCents: 200, Quantity: 2},
+		{Name: "[Refunded] Coffee", PriceCents: -200, Quantity: 1},
+	}
+	for _, tc := range []struct {
+		name                         string
+		subtotal, fees, wantSubtotal int64
+	}{
+		{"subtotal includes fees", 2310, 0, 2100},
+		{"model also reported fees separately", 2100, 210, 2100},
+		{"unexplained mismatch stays visible", 2500, 0, 2500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := llm.ExtractedReceipt{
+				Items: append(slices.Clone(purchases),
+					llm.ExtractedItem{Name: "SF Employee Mandate (5%)", PriceCents: 105, Quantity: 1},
+					llm.ExtractedItem{Name: "SERVICE CHARGE", PriceCents: 50, Quantity: 1},
+					llm.ExtractedItem{Name: "Healthcare surcharge", PriceCents: 30, Quantity: 1},
+					llm.ExtractedItem{Name: "Delivery fee", PriceCents: 25, Quantity: 1}),
+				SubtotalCents: tc.subtotal, FeesCents: tc.fees, TipCents: 400, TotalPaidCents: 2900,
+			}
+			ExcludeFees(&receipt)
+			if !slices.Equal(receipt.Items, purchases) || receipt.SubtotalCents != tc.wantSubtotal ||
+				receipt.FeesCents != 210 || receipt.TipCents != 400 || receipt.TotalPaidCents != 2900 {
+				t.Fatalf("unexpected receipt: %+v", receipt)
+			}
+		})
+	}
+}
 
 func TestCheckSubtotal(t *testing.T) {
 	cases := []struct {

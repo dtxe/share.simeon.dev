@@ -60,6 +60,7 @@ func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (ext
 		}, err
 	}
 
+	extraction.ExcludeFees(&first.Receipt)
 	matched, diffCents := extraction.CheckSubtotal(first.Receipt.Items, first.Receipt.SubtotalCents)
 	firstAttempts := s.buildCallAttempts(first.Attempts, nil)
 	if len(firstAttempts) == 0 {
@@ -95,6 +96,7 @@ func (s *Strategy) RunDocument(ctx context.Context, input llm.ReceiptInput) (ext
 		}, nil
 	}
 
+	extraction.ExcludeFees(&second.Receipt)
 	matched2, diffCents2 := extraction.CheckSubtotal(second.Receipt.Items, second.Receipt.SubtotalCents)
 	secondAttempts := s.buildCallAttempts(second.Attempts, nil)
 	if len(secondAttempts) == 0 {
@@ -152,8 +154,8 @@ func (s *Strategy) buildCallAttempts(calls []llm.Attempt, err error) []extractio
 
 func mismatchFeedback(computedCents, subtotalCents int64) string {
 	return fmt.Sprintf(
-		"Your extraction says the items sum to %s but the receipt's printed subtotal is %s — re-examine the receipt document, "+
-			"the most likely error is treating a line-total as a per-unit price on one or more items. Return corrected values.",
+		"The purchases sum to %s but the extracted subtotal is %s. Recheck unit prices and quantities. "+
+			"Exclude fees and surcharges from both items and subtotal, even if the printed subtotal includes them. Return corrected values.",
 		formatCents(computedCents), formatCents(subtotalCents))
 }
 
