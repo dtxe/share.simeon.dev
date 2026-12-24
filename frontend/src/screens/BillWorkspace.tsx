@@ -3,6 +3,7 @@ import { useParams, useLocation, useSearch } from 'wouter'
 import { Plus } from 'lucide-react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppHeader } from '../components/AppHeader'
+import { useMe } from '../auth/useMe'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { Section } from '../components/ui/Section'
 import { Button } from '../components/ui/Button'
@@ -50,6 +51,13 @@ function isExtractRefused(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 429 || err.status === 503)
 }
 
+function HomeTabShortcut({ blocked }: { blocked: boolean }) {
+  const { data } = useMe()
+  const [, navigate] = useLocation()
+  if (blocked || !data?.hasBills) return null
+  return <Button variant="ghost" onClick={() => navigate('/history?newTab=home')}><Plus aria-hidden="true" size={16} />New Tab</Button>
+}
+
 export default function BillWorkspace() {
   const { id: routeId } = useParams<{ id?: string }>()
   const [, navigate] = useLocation()
@@ -57,7 +65,6 @@ export default function BillWorkspace() {
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const context = readTabContext(useSearch())
-  const history = useQuery({ queryKey: ['myBills'], queryFn: api.getMyBills, enabled: !routeId })
   const { data: contextTab, isFetching: refreshingTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !!context.tabId && !!routeId })
   const returnTab = contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null
   const ensure = useEnsureSession(routeId)
@@ -343,8 +350,7 @@ export default function BillWorkspace() {
       )}
       <div className="flex items-center justify-between gap-2">
         <h1 className="min-w-0 break-words text-base font-semibold">{session?.title ?? session?.restaurantName ?? 'The bill'}</h1>
-        {!routeId && !actionBlocked && !!history.data?.length &&
-          <Button variant="ghost" onClick={() => navigate('/history?newTab=home')}><Plus aria-hidden="true" size={16} />New Tab</Button>}
+        {!routeId && <HomeTabShortcut blocked={actionBlocked} />}
       </div>
 
       <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">

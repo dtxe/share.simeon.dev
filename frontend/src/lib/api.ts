@@ -162,7 +162,7 @@ export const api = {
   revokeTabShare: (id: string) => request<void>(`/tabs/${enc(id)}/share`, { method: 'DELETE' }),
   getPublicTab: (token: string) => request<PublicTabView>(`/tab-view/${enc(token)}`, { credentials: 'omit' }),
   deleteSession: (id: string) => request<void>(`/sessions/${enc(id)}`, { method: 'DELETE' }),
-  getMe: () => request<{ email: string | null; hasEmail: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),
+  getMe: () => request<{ email: string | null; hasEmail: boolean; hasBills: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),
   getMyBills: () => request<SessionSummary[]>('/me/bills'),
 
   beginPasskeyRegistration: () =>

@@ -81,10 +81,20 @@ func TestTabsAPI(t *testing.T) {
 		}
 		return rec
 	}
+	checkHasBills := func(token string, want bool) {
+		t.Helper()
+		var me meResponse
+		if err := json.Unmarshal(call("GET", "/api/me", token, nil, 200).Body.Bytes(), &me); err != nil || me.HasBills != want {
+			t.Fatalf("hasBills = %t, want %t, err = %v", me.HasBills, want, err)
+		}
+	}
+	checkHasBills(ownerToken, false)
 	var bills [3]string
 	for i := range bills {
 		who := owner
 		if i == 2 {
+			checkHasBills(ownerToken, true)
+			checkHasBills(otherToken, false)
 			who = other
 		}
 		if err = pool.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id,title,total_paid_cents) VALUES($1,$2,$3) RETURNING id::text`, who, fmt.Sprintf("Bill %d", i), []any{int64(101), nil, int64(10)}[i]).Scan(&bills[i]); err != nil {

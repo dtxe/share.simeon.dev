@@ -12,7 +12,6 @@ import { BillPicker } from './tabs/BillPicker'
 
 vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
 vi.mock('../components/ProfileDrawer', () => ({ ProfileDrawer: () => null }))
-vi.mock('../auth/useMe', () => ({ useMe: () => ({}) }))
 
 const coffee: SessionSummary = { id: 'coffee', title: 'Coffee', totalPaidCents: 750, subtotalCents: 750, restaurantName: null, notes: null, hasReceipt: false, billDate: '2026-11-01', createdAt: '', updatedAt: '', shareUrl: null, shareLinkAvailable: false, shareLinkExists: false }
 const dinner = { ...coffee, id: 'dinner', title: 'Dinner' }
@@ -21,6 +20,7 @@ const check = (name: RegExp) => screen.findByRole('checkbox', { name })
 
 function mount(path: string, bills = [coffee, dinner], saved = false) {
   const location = memoryLocation({ path, record: true })
+  vi.spyOn(api, 'getMe').mockResolvedValue({ email: null, hasEmail: false, hasBills: bills.length > 0, hasPasskey: false, passkeysEnabled: false, emailLinksEnabled: false })
   vi.spyOn(api, 'getMyBills').mockResolvedValue(bills)
   vi.spyOn(api, 'getTabs').mockResolvedValue(saved ? [{ id: 'trip', title: 'Trip', billCount: 1, createdAt: '', updatedAt: '' }] : [])
   vi.spyOn(api, 'getSession').mockResolvedValue({ session: dinner, people: [], portions: [], dishes: [] })
@@ -95,6 +95,7 @@ it('offers the home shortcut only before item entry and skips an empty people re
   const { user, create } = mount('/', [coffee])
   create.mockResolvedValue({ id: 'empty', billPeople: [] } as unknown as TabDetail)
   await button('New Tab')
+  expect(api.getMyBills).not.toHaveBeenCalled()
   await user.type(screen.getByLabelText('Item name'), 'Tea')
   expect(screen.queryByText('New Tab')).toBeNull()
   await user.clear(screen.getByLabelText('Item name'))

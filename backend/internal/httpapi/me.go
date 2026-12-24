@@ -10,6 +10,7 @@ import (
 type meResponse struct {
 	Email             *string `json:"email"`
 	HasEmail          bool    `json:"hasEmail"`
+	HasBills          bool    `json:"hasBills"`
 	HasPasskey        bool    `json:"hasPasskey"`
 	PasskeysEnabled   bool    `json:"passkeysEnabled"`
 	EmailLinksEnabled bool    `json:"emailLinksEnabled"`
@@ -23,17 +24,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var email *string
+	var hasBills, hasPasskey bool
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT email FROM users WHERE id = $1
-	`, userID).Scan(&email); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	var hasPasskey bool
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id = $1)
-	`, userID).Scan(&hasPasskey); err != nil {
+		SELECT email,
+		       EXISTS(SELECT 1 FROM bill_sessions WHERE owner_user_id = $1),
+		       EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id = $1)
+		FROM users WHERE id = $1
+	`, userID).Scan(&email, &hasBills, &hasPasskey); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -42,6 +39,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(meResponse{
 		Email:             email,
 		HasEmail:          email != nil,
+		HasBills:          hasBills,
 		HasPasskey:        hasPasskey,
 		PasskeysEnabled:   s.Cfg.PasskeyAccountsEnabled,
 		EmailLinksEnabled: s.Cfg.EmailIntakeEnabled,
