@@ -42,8 +42,10 @@ test('public partial views have local status pills, not broad may-change or befo
 test('an entirely unpriced Tab does not present an invented zero total', () => {
   const module = load('../src/screens/tabs/TabCommon.tsx')
   const unknown = module.TabTotalsCard({ totals, bills: [bill] })
+  assert.match(text(unknown), /So far/)
   assert.match(text(unknown), /Totals not entered/)
   assert.doesNotMatch(text(unknown), /\$0\.00/)
   const free = module.TabTotalsCard({ totals: { ...totals, complete: true }, bills: [{ ...bill, missingTotal: false, totalPaidCents: 0 }] })
   assert.match(text(free), /\$0\.00/)
+  assert.ok(!nodes(free).some(node => node.type === 'Badge'))
 })

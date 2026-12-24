@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'wouter'
-import { ArrowRight, CheckCircle2, ChevronDown, ListChecks } from 'lucide-react'
+import { ArrowRight, ChevronDown, ListChecks } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import type { TabTotals } from '../../lib/api'
@@ -28,10 +28,7 @@ export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: Dis
   return <section className={`${card} space-y-3`} aria-label="Tab total">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-sm text-foreground-muted">People’s total</span>
-      <Badge tone={totals.complete ? 'positive' : 'attention'}>
-        {totals.complete && <CheckCircle2 size={12} aria-hidden="true" />}
-        {totals.complete ? 'All bills included' : 'So far'}
-      </Badge>
+      {!totals.complete && <Badge tone="attention">So far</Badge>}
     </div>
     <p className="font-receipt text-2xl font-semibold tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</p>
     {exclusions && <p className="text-sm text-foreground-muted">{exclusions}</p>}
