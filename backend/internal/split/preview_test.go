@@ -3,6 +3,7 @@ package split
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -27,6 +28,7 @@ func TestPreviewFixtures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			for range 50 {
+				slices.Reverse(tc.Portions)
 				r := Compute(tc.Dishes, tc.Portions, tc.PeopleIDs, tc.TotalPaidCents)
 				for _, person := range r.People {
 					if person.OwedCents != tc.Want[person.PersonID] {

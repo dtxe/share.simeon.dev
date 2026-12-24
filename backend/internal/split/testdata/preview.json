@@ -1,5 +1,19 @@
 [
   {
+    "name":"fractional weights preserve the last cent in any portion order",
+    "dishes":[{"id":"food","unitPriceCents":500,"quantity":1}],
+    "portions":[{"dishId":"food","personId":"alex","shares":0.1},{"dishId":"food","personId":"blair","shares":0.1},{"dishId":"food","personId":"casey","shares":0.4}],
+    "peopleIds":["alex","blair","casey"], "totalPaidCents":500,
+    "want":{"alex":84,"blair":83,"casey":333}
+  },
+  {
+    "name":"assigned discount with negative half cent and unassigned main dish",
+    "dishes":[{"id":"food","unitPriceCents":201,"quantity":1},{"id":"discount","unitPriceCents":-1,"quantity":1}],
+    "portions":[{"dishId":"discount","personId":"alex","shares":1}],
+    "peopleIds":["alex"], "totalPaidCents":100,
+    "want":{"alex":-1}
+  },
+  {
     "name": "review example",
     "dishes": [{"id":"noodles","unitPriceCents":1800,"quantity":1},{"id":"salad","unitPriceCents":1200,"quantity":1},{"id":"dumplings","unitPriceCents":600,"quantity":1}],
     "portions": [{"dishId":"noodles","personId":"alex","shares":1},{"dishId":"noodles","personId":"blair","shares":1},{"dishId":"salad","personId":"casey","shares":1},{"dishId":"dumplings","personId":"alex","shares":1},{"dishId":"dumplings","personId":"blair","shares":1},{"dishId":"dumplings","personId":"casey","shares":1}],

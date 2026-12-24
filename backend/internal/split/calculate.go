@@ -45,17 +45,20 @@ type Result struct {
 // group) — callers should surface that as a warning before treating the
 // result as final.
 func Compute(dishes []Dish, portions []Portion, peopleIDs []string, totalPaidCents int64) Result {
-	dishTotalShares := make(map[string]float64, len(dishes))
-	personShareOfDish := make(map[string]map[string]float64, len(peopleIDs))
+	// Postgres stores hundredths. Add those as integers so different row
+	// orders cannot change who receives the last cent.
+	dishTotalShares := make(map[string]int64, len(dishes))
+	personShareOfDish := make(map[string]map[string]int64, len(peopleIDs))
 	for _, id := range peopleIDs {
-		personShareOfDish[id] = make(map[string]float64)
+		personShareOfDish[id] = make(map[string]int64)
 	}
 	for _, p := range portions {
-		dishTotalShares[p.DishID] += p.Shares
+		hundredths := int64(math.Round(p.Shares * 100))
+		dishTotalShares[p.DishID] += hundredths
 		if _, ok := personShareOfDish[p.PersonID]; !ok {
-			personShareOfDish[p.PersonID] = make(map[string]float64)
+			personShareOfDish[p.PersonID] = make(map[string]int64)
 		}
-		personShareOfDish[p.PersonID][p.DishID] += p.Shares
+		personShareOfDish[p.PersonID][p.DishID] += hundredths
 	}
 
 	var subtotalCents int64
@@ -81,7 +84,7 @@ func Compute(dishes []Dish, portions []Portion, peopleIDs []string, totalPaidCen
 			if total <= 0 {
 				continue
 			}
-			raw += (shares / total) * float64(lineTotal[dish.ID])
+			raw += (float64(shares) / float64(total)) * float64(lineTotal[dish.ID])
 		}
 		rawCents[personID] = raw
 	}

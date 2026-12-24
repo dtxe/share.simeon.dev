@@ -7,6 +7,7 @@ describe('backend parity fixtures', () => {
   for (const tc of cases) {
     it(tc.name, () => {
       expect(previewOwed(tc.dishes, tc.portions, tc.peopleIds, tc.totalPaidCents)).toEqual(tc.want)
+      expect(previewOwed(tc.dishes, [...tc.portions].reverse(), tc.peopleIds, tc.totalPaidCents)).toEqual(tc.want)
     })
   }
 })

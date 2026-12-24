@@ -15,7 +15,6 @@ export function previewOwed(
   const lineTotal = new Map<string, number>()
   const dishTotalShares = new Map<string, number>()
   for (const d of dishes) lineTotal.set(d.id, d.unitPriceCents)
-  for (const p of portions) dishTotalShares.set(p.dishId, (dishTotalShares.get(p.dishId) ?? 0) + p.shares)
 
   let subtotal = 0
   for (const total of lineTotal.values()) subtotal += total
@@ -24,9 +23,12 @@ export function previewOwed(
   for (const id of peopleIds) raw.set(id, 0)
   const personShares = new Map<string, Map<string, number>>()
   for (const p of portions) {
+    // Use the same integer hundredths as the server before adding weights.
+    const hundredths = Math.round(p.shares * 100)
+    dishTotalShares.set(p.dishId, (dishTotalShares.get(p.dishId) ?? 0) + hundredths)
     if (!personShares.has(p.personId)) personShares.set(p.personId, new Map())
     const shares = personShares.get(p.personId)!
-    shares.set(p.dishId, (shares.get(p.dishId) ?? 0) + p.shares)
+    shares.set(p.dishId, (shares.get(p.dishId) ?? 0) + hundredths)
   }
   for (const id of peopleIds) {
     let value = 0
@@ -41,7 +43,10 @@ export function previewOwed(
   const ideals = peopleIds.map((id) => ({ id, value: (raw.get(id) ?? 0) * scale }))
   const out: Record<string, number> = {}
   for (const { id, value } of ideals) out[id] = Math.floor(value)
-  const target = Math.round(ideals.reduce((sum, person) => sum + person.value, 0))
+  // An assigned discount can leave the partial result negative. Match
+  // Go's rounding away from zero at an exact half cent.
+  const sum = ideals.reduce((total, person) => total + person.value, 0)
+  const target = Math.sign(sum) * Math.round(Math.abs(sum))
   let leftover = target - Object.values(out).reduce((sum, cents) => sum + cents, 0)
   // Stable sorting preserves the API's people order for equal remainders.
   ideals.sort((a, b) => (b.value - Math.floor(b.value)) - (a.value - Math.floor(a.value)))
