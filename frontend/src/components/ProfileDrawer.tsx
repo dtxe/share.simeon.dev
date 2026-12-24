@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useMe, useInvalidateMe } from '../auth/useMe'
 import { useAuthActions } from '../auth/useAuthActions'
 import { api } from '../lib/api'
+import { AgentAccess } from './AgentAccess'
 import { Button } from './ui/Button'
 import { useThemePreference, type ThemePreference } from '../lib/theme'
 import { SegmentedControl } from './ui/SegmentedControl'
@@ -22,6 +23,8 @@ export function ProfileDrawer({
   const [, navigate] = useLocation()
   const auth = useAuthActions()
   const theme = useThemePreference()
+  const [agentAccess, setAgentAccess] = useState(false)
+  const linked = me?.hasEmail || me?.hasPasskey
   const [confirmLogout, setConfirmLogout] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
@@ -32,6 +35,7 @@ export function ProfileDrawer({
   // visibility toggles — so stage/email/code state must be reset explicitly
   // whenever the drawer opens, or it shows stale data from the last visit.
   useEffect(() => {
+    if (!open) setAgentAccess(false)
     if (open) {
       auth.reset()
       setConfirmLogout(false)
@@ -64,7 +68,10 @@ export function ProfileDrawer({
     <Drawer.Root open={open} onOpenChange={onOpenChange}>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 bg-overlay" />
-        <Drawer.Content className="fixed inset-x-0 bottom-0 rounded-t-2xl bg-surface p-6 pb-8">
+        {open && agentAccess && linked ? (
+          <AgentAccess enabled={!!me.agentEnabled} onBack={() => setAgentAccess(false)} />
+        ) : (
+        <Drawer.Content className="fixed inset-x-0 bottom-0 max-h-[90dvh] overflow-y-auto rounded-t-2xl bg-surface p-6 pb-8">
           <Drawer.Title className="mb-2 text-base font-semibold">Your account</Drawer.Title>
           <Drawer.Description className="mb-4 flex flex-col gap-1 text-sm">
             <span>Email — {me?.email ?? 'not linked'}</span>
@@ -107,6 +114,11 @@ export function ProfileDrawer({
                     Use passkey
                   </Button>
                 </>
+              )}
+              {linked && (
+                <Button variant="secondary" disabled={loggingOut || !!auth.busy} onClick={() => setAgentAccess(true)}>
+                  Agent access
+                </Button>
               )}
               {confirmLogout ? (
                 <div role="alert" className="rounded-lg border border-warning bg-warning-soft p-3 text-sm text-warning">
@@ -156,6 +168,7 @@ export function ProfileDrawer({
           {auth.error && <p role="alert" className="mt-3 text-sm text-danger">{auth.error}</p>}
           {logoutError && <p role="alert" className="mt-3 text-sm text-danger">{logoutError}</p>}
         </Drawer.Content>
+        )}
       </Drawer.Portal>
     </Drawer.Root>
   )

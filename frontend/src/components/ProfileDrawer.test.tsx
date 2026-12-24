@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { api } from '../lib/api'
+import { agentTokens, type IssuedToken } from '../lib/agentTokens'
 import { ProfileDrawer } from './ProfileDrawer'
 
 const state = vi.hoisted(() => ({
-  me: { email: null, hasEmail: false, hasPasskey: false, passkeysEnabled: false, emailLinksEnabled: false },
+  me: { agentEnabled: true, email: null, hasEmail: false, hasPasskey: false, passkeysEnabled: false, emailLinksEnabled: false },
   reset: vi.fn(), setStage: vi.fn(), invalidate: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../auth/useMe', () => ({ useMe: () => ({ data: state.me }), useInvalidateMe: () => state.invalidate }))
@@ -26,7 +27,9 @@ vi.mock('vaul', () => ({ Drawer: {
   Description: ({ children }: { children: ReactNode }) => <p>{children}</p>,
 } }))
 
-beforeEach(() => { state.me.hasPasskey = false; state.me.passkeysEnabled = false; state.me.emailLinksEnabled = false })
+beforeEach(() => {
+  Object.assign(state.me, { hasEmail: false, hasPasskey: false, passkeysEnabled: false, emailLinksEnabled: false, agentEnabled: true })
+})
 function mount() {
   const client = new QueryClient()
   render(<QueryClientProvider client={client}><ProfileDrawer open onOpenChange={vi.fn()} /></QueryClientProvider>)
@@ -36,6 +39,7 @@ function mount() {
 it('requires explicit confirmation before ending an unrecoverable anonymous session', async () => {
   const logout = vi.spyOn(api, 'logout').mockResolvedValue(undefined)
   const user = mount()
+  expect(screen.queryByRole('button', { name: 'Agent access' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Log out' }))
   expect(logout).not.toHaveBeenCalled()
   expect(screen.getByRole('alert').textContent).toContain('may permanently lose access')
@@ -85,4 +89,93 @@ it('preserves email-link sign-in alongside code recovery and protected logout', 
   expect(screen.getByRole('alert').textContent).toContain('may permanently lose access')
   expect(screen.getByRole('button', { name: 'Sign in with an email link' })).toBeTruthy()
   expect(logout).not.toHaveBeenCalled()
+})
+
+const issued: IssuedToken = {
+  token: 'share_agent_test-canary',
+  metadata: {
+    id: 'token-id', lastFour: 'nary', label: 'Trip', access: 'manage', allowDelete: false, status: 'active',
+    createdAt: '2026-03-01T12:00:00Z', expiresAt: '2026-03-01T13:00:00Z', lastUsedAt: null,
+  },
+}
+
+it('copies instructions separately, offers a selectable one-time token and clears it on close', async () => {
+  state.me.hasEmail = true
+  vi.spyOn(agentTokens, 'list').mockResolvedValue([issued.metadata])
+  const create = vi.spyOn(agentTokens, 'create').mockResolvedValue(issued)
+  const client = new QueryClient()
+  const drawer = (open: boolean) => <QueryClientProvider client={client}><ProfileDrawer open={open} onOpenChange={vi.fn()} /></QueryClientProvider>
+  const { rerender } = render(drawer(true))
+  const user = userEvent.setup()
+  await user.click(screen.getByText('Agent access'))
+  await user.click(screen.getByText('Copy instructions'))
+  const instructions = await navigator.clipboard.readText()
+  expect(instructions).toContain(window.location.origin + '/agent.md')
+  expect(instructions).toContain('list_bills')
+  expect(instructions).not.toContain(issued.token)
+  await user.type(screen.getByLabelText('Token label'), 'Trip')
+  await user.click(screen.getByText('Generate token'))
+  expect(create).toHaveBeenCalledWith({ label: 'Trip', access: 'manage', lifetime: '1h', allowDelete: false })
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'))
+  await user.click(screen.getByText('Copy token'))
+  expect(screen.getByRole('status').textContent).toContain('copy it manually')
+  expect(screen.getByDisplayValue(issued.token)).toBeTruthy()
+  expect(client.getMutationCache().getAll()).toHaveLength(0)
+  expect(JSON.stringify(client.getQueriesData({}))).not.toContain(issued.token)
+  rerender(drawer(false))
+  rerender(drawer(true))
+  await user.click(screen.getByText('Agent access'))
+  expect(screen.queryByDisplayValue(issued.token)).toBeNull()
+  expect(screen.getByText(/Trip · …nary/)).toBeTruthy()
+})
+
+it('limits deletion to explicit management grants and keeps automation separate', async () => {
+  state.me.hasPasskey = true
+  vi.spyOn(agentTokens, 'list').mockResolvedValue([])
+  const create = vi.spyOn(agentTokens, 'create').mockResolvedValue(issued)
+  const user = mount()
+  await user.click(screen.getByText('Agent access'))
+  await user.type(screen.getByLabelText('Token label'), 'Backup')
+  await user.click(screen.getByText('Private automation'))
+  await user.click(screen.getByText('90 days'))
+  await user.click(screen.getByLabelText('Allow deleting bills and Tabs'))
+  await user.selectOptions(screen.getByRole('combobox'), 'read')
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  await user.click(screen.getByText('Generate token'))
+  expect(create).toHaveBeenCalledWith({ label: 'Backup', access: 'read', lifetime: '90d', allowDelete: false })
+})
+
+it('keeps confirmed revocation available for passkey accounts while agents are disabled', async () => {
+  state.me.hasPasskey = true
+  state.me.agentEnabled = false
+  const list = vi.spyOn(agentTokens, 'list').mockResolvedValue([issued.metadata])
+  const revoke = vi.spyOn(agentTokens, 'revoke').mockResolvedValue(undefined)
+  const user = mount()
+  await user.click(screen.getByText('Agent access'))
+  expect(screen.queryByText('Generate token')).toBeNull()
+  expect(screen.queryByText('Copy instructions')).toBeNull()
+  await user.click(await screen.findByText('Revoke'))
+  expect(revoke).not.toHaveBeenCalled()
+  list.mockResolvedValue([{ ...issued.metadata, status: 'revoked' }])
+  await user.click(screen.getByText('Confirm revoke'))
+  expect(revoke).toHaveBeenCalledWith(issued.metadata.id)
+  expect(await screen.findByText('revoked')).toBeTruthy()
+})
+
+it('discards a late issuance after leaving Agent access and logging out', async () => {
+  state.me.hasEmail = true
+  let resolve!: (value: IssuedToken) => void
+  const pending = new Promise<IssuedToken>(finish => { resolve = finish })
+  vi.spyOn(agentTokens, 'list').mockResolvedValue([])
+  vi.spyOn(agentTokens, 'create').mockReturnValue(pending)
+  vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+  const user = mount()
+  await user.click(screen.getByText('Agent access'))
+  await user.type(screen.getByLabelText('Token label'), 'Trip')
+  await user.click(screen.getByText('Generate token'))
+  await user.click(screen.getByLabelText('Back to your account'))
+  await user.click(screen.getByText('Log out'))
+  await user.click(screen.getByText('Agent access'))
+  await act(async () => { resolve(issued) })
+  expect(screen.queryByDisplayValue(issued.token)).toBeNull()
 })
