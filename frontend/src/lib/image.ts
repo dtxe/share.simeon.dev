@@ -1,6 +1,7 @@
 const MAX_IMAGE_PIXELS = 4096 * 2160
 const MAX_IMAGE_SIDE = 4096
 const JPEG_QUALITY = 0.95
+const PREPARATION_TIMEOUT_MS = 10_000
 
 type DecodedImage = {
   source: CanvasImageSource
@@ -9,7 +10,7 @@ type DecodedImage = {
   close: () => void
 }
 
-async function decodeImage(blob: Blob): Promise<DecodedImage> {
+async function decodeImage(blob: Blob, signal: AbortSignal): Promise<DecodedImage> {
   // createImageBitmap is the fast path, but on iOS Safari it exists yet
   // can't decode HEIC — it throws rather than falling back. Catch that and
   // route through <img>.decode() below, which is the only path that reaches
@@ -24,17 +25,22 @@ async function decodeImage(blob: Blob): Promise<DecodedImage> {
     }
   }
 
-  const url = URL.createObjectURL(blob)
+  signal.throwIfAborted()
   const img = new Image()
-  img.decoding = 'async'
-  img.src = url
+  const url = URL.createObjectURL(blob)
+  const close = () => URL.revokeObjectURL(url)
+  signal.addEventListener('abort', close, { once: true })
   try {
+    img.decoding = 'async'
+    img.src = url
     await img.decode()
+    return { source: img, width: img.naturalWidth, height: img.naturalHeight, close }
   } catch (err) {
-    URL.revokeObjectURL(url)
+    close()
     throw err
+  } finally {
+    signal.removeEventListener('abort', close)
   }
-  return { source: img, width: img.naturalWidth, height: img.naturalHeight, close: () => URL.revokeObjectURL(url) }
 }
 
 function targetSize(width: number, height: number) {
@@ -56,29 +62,19 @@ async function drawToJpeg(decoded: DecodedImage, width: number, height: number):
   return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY))
 }
 
-async function toJpegWithinKimiLimits(blob: Blob, forceJpeg: boolean): Promise<File | Blob | null> {
-  let decoded: DecodedImage
+async function prepareImage(file: File, signal: AbortSignal): Promise<Blob> {
+  const forceJpeg = await detectIsoBmffImage(file)
+  signal.throwIfAborted()
+  const decoded = await decodeImage(file, signal)
   try {
-    decoded = await decodeImage(blob)
-  } catch {
-    return null
-  }
-
-  try {
+    // A bitmap may finish decoding after we already sent the original.
+    if (signal.aborted) return file
     const target = targetSize(decoded.width, decoded.height)
-    if (!forceJpeg && !target.scaled) return blob
-    return await drawToJpeg(decoded, target.width, target.height)
+    if (!forceJpeg && !target.scaled) return file
+    return (await drawToJpeg(decoded, target.width, target.height)) ?? file
   } finally {
     decoded.close()
   }
-}
-
-// Safari/iOS decode HEIC natively at the OS level, which handles profiles
-// (HDR, Live Photo main image, 10-bit) that the heic2any WASM fallback
-// below doesn't. Try native decoding first via canvas; it's a silent no-op
-// (returns null) on browsers with no native HEIC/AVIF support.
-async function isoBmffToJpegViaCanvas(file: File): Promise<Blob | null> {
-  return await toJpegWithinKimiLimits(file, true)
 }
 
 // iOS camera capture defaults to HEIC. Convert it in-browser when possible
@@ -153,24 +149,19 @@ async function detectIsoBmffImage(file: File): Promise<IsoBmffImage | null> {
   return avif ? 'avif' : heic ? 'heic' : null
 }
 
-export async function toUploadableImage(file: File): Promise<File | Blob> {
-  const isoBmffImage = await detectIsoBmffImage(file)
-  if (isoBmffImage) {
-    const viaCanvas = await isoBmffToJpegViaCanvas(file)
-    if (viaCanvas) return viaCanvas
-
-    if (isoBmffImage === 'heic') {
-      try {
-        const heic2any = (await import('heic2any')).default
-        const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: JPEG_QUALITY })
-        const blob = Array.isArray(converted) ? converted[0] : converted
-        const convertedJpeg = await toJpegWithinKimiLimits(blob, true)
-        if (convertedJpeg) return convertedJpeg
-      } catch (err) {
-        console.error('HEIC/HEIF conversion failed', err)
-      }
-    }
+export async function toUploadableImage(file: File): Promise<Blob> {
+  // Browser conversion is optional. A blocked worker or a stalled native
+  // decoder must not keep the upload from reaching the server converter.
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), PREPARATION_TIMEOUT_MS)
+  try {
+    return await Promise.race([
+      prepareImage(file, controller.signal),
+      new Promise<File>((resolve) => controller.signal.addEventListener('abort', () => resolve(file), { once: true })),
+    ])
+  } catch {
     return file
+  } finally {
+    window.clearTimeout(timeout)
   }
-  return (await toJpegWithinKimiLimits(file, false)) ?? file
 }

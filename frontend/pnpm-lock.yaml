@@ -23,9 +23,6 @@ importers:
       clsx:
         specifier: 2.1.1
         version: 2.1.1
-      heic2any:
-        specifier: ^0.0.4
-        version: 0.0.4
       lucide-react:
         specifier: 1.23.0
         version: 1.23.0(react@19.2.7)
@@ -805,9 +802,6 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
-
-  heic2any@0.0.4:
-    resolution: {integrity: sha512-3lLnZiDELfabVH87htnRolZ2iehX9zwpRyGNz22GKXIu0fznlblf0/ftppXKNqS26dqFSeqfIBhAmAj/uSp0cA==}
 
   html-encoding-sniffer@7.0.0:
     resolution: {integrity: sha512-UikN5yr7xsCDAq87Or5or0PAlD3HJJOKVzM05az588WnpDJ4Ux7a2A53Qi6gofGg2/EtvF/H4hCi/TXfCW4Y6w==}
@@ -1776,8 +1770,6 @@ snapshots:
   get-nonce@1.0.1: {}
 
   graceful-fs@4.2.11: {}
-
-  heic2any@0.0.4: {}
 
   html-encoding-sniffer@7.0.0:
     dependencies:
