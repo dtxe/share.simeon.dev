@@ -1,15 +1,18 @@
 import { expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { AllocationExplanation } from './AllocationExplanation'
 import { splitReadiness } from '../lib/readiness'
 import { formatDate } from '../lib/date'
 
-it('keeps public guidance read-only and detailed help collapsed', () => {
-  render(<AllocationExplanation publicView />)
-  expect(screen.getByText(/Tax, tip and discounts/)).toBeTruthy()
-  expect(screen.queryByText(/Add payment instructions/)).toBeNull()
-  expect(screen.getByText(/Ask the bill owner/)).toBeTruthy()
-  expect(document.querySelector('details')?.open).toBe(false)
+it('keeps calculation details available on demand', () => {
+  render(<AllocationExplanation />)
+  const summary = screen.getByText('How is this calculated?')
+  const details = summary.closest('details')
+  expect(details?.open).toBe(false)
+  expect(details?.contains(screen.getByText(/Tax, tip and discounts/))).toBe(true)
+  fireEvent.click(summary)
+  expect(details?.open).toBe(true)
+  expect(details?.textContent).toContain('differ by a cent')
 })
 
 it('describes missing public data without telling recipients to edit it', () => {

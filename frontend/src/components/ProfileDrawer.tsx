@@ -66,12 +66,13 @@ export function ProfileDrawer({
         <Drawer.Overlay className="fixed inset-0 bg-overlay" />
         <Drawer.Content className="fixed inset-x-0 bottom-0 rounded-t-2xl bg-surface p-6 pb-8">
           <Drawer.Title className="mb-2 text-base font-semibold">Your account</Drawer.Title>
-          <Drawer.Description className="mb-4 text-sm text-foreground-muted">{me?.passkeysEnabled ? 'Add an email or passkey' : 'Add an email'} to recover your bills on another device. No sign-up is required to split a bill.</Drawer.Description>
-
-          <div className="mb-4 flex flex-col gap-1 text-sm">
+          <Drawer.Description className="mb-4 flex flex-col gap-1 text-sm">
             <span>Email — {me?.email ?? 'not linked'}</span>
             {me?.passkeysEnabled && <span>Passkey — {me.hasPasskey ? 'added' : 'none'}</span>}
-          </div>
+            {!hasRecovery && auth.stage === 'idle' && !confirmLogout && (
+              <span className="text-foreground-muted">{me?.passkeysEnabled ? 'An email or passkey lets' : 'An email lets'} you recover your bills on another device.</span>
+            )}
+          </Drawer.Description>
 
           <div className="mb-5">
             <h3 className="mb-2 text-sm font-medium">Appearance</h3>

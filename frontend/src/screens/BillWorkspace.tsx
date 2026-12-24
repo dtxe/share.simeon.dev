@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useParams, useLocation, useSearch } from 'wouter'
+import { useParams, useLocation, useSearch } from 'wouter'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
@@ -310,7 +310,7 @@ export default function BillWorkspace() {
   }
 
   function goToSettle() {
-    if (receiptBusy || receiptHasDraft || totalHasDraft || writeCount > 0 || pendingPortions > 0 || isFetching) return
+    if (actionBlocked || !canAssign) return
     navigate(`/bill/${routeId}/settle`)
   }
 
@@ -318,41 +318,36 @@ export default function BillWorkspace() {
 
   const assignedCount = dishes.length - unassigned.length
   const saving = writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
-  const reviewHint = receiptBusy ? 'Wait for the receipt scan to finish.'
-    : receiptHasDraft ? 'Add or discard the pending item before review.'
-    : totalHasDraft ? 'Save or discard the edited total before review.'
-    : saving ? 'Saving changes and updating amounts…'
-    : dishes.length === 0 && people.length === 0 ? 'Add an item and people to review.'
-    : dishes.length === 0 ? 'Add an item to review.'
-    : people.length === 0 ? 'Add people to review.'
-    : unassigned.length > 0 ? 'Assign every item before sharing.'
-    : session?.totalPaidCents == null ? 'Enter the total paid before sharing.'
-    : 'Ready to review your split.'
-  const returnBlocked = receiptBusy || receiptHasDraft || totalHasDraft || saving
+  const canAssign = complete.receipt && complete.people
+  const actionBlocked = receiptBusy || receiptHasDraft || totalHasDraft || saving
+  const actionStatus = isLoading ? 'Loading…'
+    : saving && !returnTab && !receiptBusy ? 'Saving changes…'
+    : receiptHasDraft ? 'Item pending'
+    : totalHasDraft ? 'Unsaved total'
+    : canAssign ? `${assignedCount}/${dishes.length} assigned`
+    : formatCents(session?.subtotalCents ?? 0)
   const sourceBill = returnTab?.bills.find(bill => bill.id === routeId)
-  const returnedIssueResolved = !returnBlocked && !!sourceBill && complete.receipt && complete.people && complete.total && complete.assign && sourceBill.allocationGapCents === 0
+  const returnedIssueResolved = !actionBlocked && !!sourceBill && canAssign && complete.total && complete.assign && sourceBill.allocationGapCents === 0
 
   return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-40">
+    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
       <AppHeader />
 
-      {returnTab && <section className="space-y-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
-        <div className="flex flex-wrap items-center gap-2"><span>Fixing for</span><strong>{returnTab.title}</strong>{returnedIssueResolved && <Badge tone="positive">Bill ready</Badge>}</div>
-        <p>{returnedIssueResolved ? 'This bill’s shares are ready. Return to see the updated Tab.' : context.focus === 'total' ? 'Enter the bill’s full total so its shares can be included in the Tab.' : 'Finish this bill’s details, then return to the Tab to see the updated shares.'}</p>
-        <Link href={`/tab/${returnTab.id}`} aria-disabled={returnBlocked} onClick={event => { if (returnBlocked) event.preventDefault() }} className="inline-flex min-h-11 items-center text-primary underline">{saving ? 'Saving changes…' : 'Back to Tab'}</Link>
-      </section>}
-      <div>
-        <h1 className="text-base font-semibold">{session?.title ?? session?.restaurantName ?? 'The bill'}</h1>
-        {!returnTab && <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>}
-      </div>
+      {returnTab && (
+        <section className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
+          <span>Tab</span><strong>{returnTab.title}</strong>
+          {returnedIssueResolved && <Badge tone="positive">Bill ready</Badge>}
+        </section>
+      )}
+      <h1 className="text-base font-semibold">{session?.title ?? session?.restaurantName ?? 'The bill'}</h1>
 
       <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
         onToggle={() => toggleSection('receipt')}
-        complete={complete.receipt}
-        summary={receiptHasDraft ? 'Item not added yet' : dishes.length > 0 ? `${dishes.length} ${dishes.length === 1 ? 'item' : 'items'}, ${formatCents(session?.subtotalCents ?? 0)} subtotal` : undefined}
+        complete={complete.receipt && !receiptHasDraft}
+        summary={receiptHasDraft ? 'Item pending' : dishes.length > 0 ? `${dishes.length} ${dishes.length === 1 ? 'item' : 'items'} · ${formatCents(session?.subtotalCents ?? 0)}` : undefined}
       >
         <ReceiptSection
           hasReceipt={session?.hasReceipt ?? false}
@@ -392,49 +387,55 @@ export default function BillWorkspace() {
         title="Total paid"
         open={open.total}
         onToggle={() => toggleSection('total')}
-        complete={complete.total}
+        complete={complete.total && !totalHasDraft}
         summary={
-          session?.totalPaidCents != null ? <span className="font-receipt">{formatCents(session.totalPaidCents)}</span> : undefined
+          totalHasDraft ? 'Unsaved total' : session?.totalPaidCents != null ? <span className="font-receipt">{formatCents(session.totalPaidCents)}</span> : undefined
         }
       >
         <TotalPaidSection
           subtotalCents={session?.subtotalCents ?? 0}
           totalPaidCents={session?.totalPaidCents ?? null}
-          fromReceipt={dishes.some((d) => d.source === 'llm_extracted')}
           onSave={saveTotalPaid}
           onDirtyChange={setTotalHasDraft}
         />
       </Section>
 
-      <Section
-        title="Divvy up"
-        open={open.assign}
-        onToggle={() => toggleSection('assign')}
-        complete={complete.assign}
-        summary={complete.assign ? <Badge tone="positive">All assigned</Badge> : undefined}
-        warn={!complete.assign && dishes.length > 0 ? <Badge tone="attention">{unassigned.length} to assign</Badge> : undefined}
-      >
-        <AssignSection
-          people={people}
-          dishes={dishes}
-          portions={portions}
-          totalForPreview={session?.totalPaidCents ?? session?.subtotalCents ?? 0}
-          onAdjust={adjust}
-          onSplitEvenly={splitEvenly}
-        />
-      </Section>
-
+      {canAssign && (
+        <Section
+          title="Divvy up"
+          open={open.assign}
+          onToggle={() => toggleSection('assign')}
+          complete={complete.assign}
+          summary={complete.assign ? <Badge tone="positive">All assigned</Badge> : undefined}
+          warn={!complete.assign ? <Badge tone="attention">{unassigned.length} to assign</Badge> : undefined}
+        >
+          <AssignSection
+            people={people}
+            dishes={dishes}
+            portions={portions}
+            totalForPreview={session?.totalPaidCents ?? session?.subtotalCents ?? 0}
+            onAdjust={adjust}
+            onSplitEvenly={splitEvenly}
+          />
+        </Section>
+      )}
       </fieldset>
-      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
-        <p id="review-prerequisite" role="status" className="text-xs text-foreground-muted">{reviewHint}</p>
-        <div className="flex items-center justify-between gap-2">
-          <span className="shrink-0 font-receipt text-xs text-foreground-muted">
-            {dishes.length > 0 ? `${assignedCount}/${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
-          </span>
-          {returnTab ? <Button aria-describedby="review-prerequisite" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={returnBlocked} onClick={() => { if (!returnBlocked) navigate(`/tab/${returnTab.id}`) }}>{saving ? 'Saving changes…' : 'Back to Tab'}</Button> : <Button aria-describedby="review-prerequisite" disabled={receiptBusy || receiptHasDraft || totalHasDraft || saving || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
-            {unassigned.length > 0 && dishes.length > 0 && people.length > 0 ? 'Preview incomplete' : 'Review split'}
-          </Button>}
-        </div>
+      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between gap-2 border-t border-border bg-background p-4">
+        <span id="bill-status" role="status" className="font-receipt text-xs text-foreground-muted">
+          {actionStatus}
+          {!returnTab && !canAssign && !actionBlocked && (
+            <span className="sr-only"> {complete.receipt ? 'Add people to review.' : 'Add an item to review.'}</span>
+          )}
+        </span>
+        {returnTab ? (
+          <Button aria-describedby="bill-status" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={actionBlocked} onClick={() => navigate(`/tab/${returnTab.id}`)}>
+            {saving ? 'Saving changes…' : 'Back to Tab'}
+          </Button>
+        ) : (
+          <Button aria-describedby="bill-status" disabled={actionBlocked || !canAssign} onClick={goToSettle}>
+            {canAssign && (!complete.assign || !complete.total) ? 'Preview incomplete' : 'Review split'}
+          </Button>
+        )}
       </div>
     </div>
   )

@@ -171,7 +171,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
     {remove.isError && <p role="alert">{errorText(remove.error)}</p>}
     {tab.bills.length === 0 ? <section className={`${card} space-y-3 text-center`}>
-      <h2 className="font-semibold">This Tab has no bills yet</h2><p className="text-sm text-foreground-muted">Add bills to calculate people’s totals. You can share the Tab once it has a bill.</p><Button onClick={edit}><Plus size={16} aria-hidden="true" />Add bills</Button>
+      <h2 className="font-semibold">This Tab has no bills yet</h2><p className="text-sm text-foreground-muted">Sharing requires at least one bill.</p><Button onClick={edit}><Plus size={16} aria-hidden="true" />Add bills</Button>
     </section> : <>
       <TabTotalsCard totals={tab.totals} bills={tab.bills} />
       <TabIssues totals={tab.totals} bills={tab.bills} tabId={id} onReviewPeople={reviewPeople} />
