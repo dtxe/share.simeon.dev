@@ -167,16 +167,9 @@ func TestAgentTokenManagement(t *testing.T) {
 	if err != nil || live.LastUsedAt == nil {
 		t.Fatal("last use not recorded")
 	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if locked, err := store.LockAgentToken(ctx, tx, b.Metadata.ID); err != nil || !locked.LastUsedAt.Equal(*live.LastUsedAt) {
+	again, err := s.Store.LiveAgentToken(ctx, b.Metadata.ID)
+	if err != nil || again.LastUsedAt == nil || !again.LastUsedAt.Equal(*live.LastUsedAt) {
 		t.Fatal("failed to recheck token or last use was not throttled")
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
 	}
 
 	cfg.AgentEnabled = false
