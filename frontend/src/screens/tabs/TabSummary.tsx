@@ -224,6 +224,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
           })}
         </TabPersonCard>
       })}
+      <hr className="border-border" />
       <Section title="Bills" summary={<Badge>{plural(tab.bills.length, 'bill')}</Badge>} open={billsOpen} onToggle={() => setBillsExpanded(!billsOpen)}>
         <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.id} bill={bill} owner tabId={id} />)}</div>
       </Section>

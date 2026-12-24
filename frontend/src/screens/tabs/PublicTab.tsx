@@ -43,6 +43,7 @@ export function PublicTab({ token }: { token: string }) {
           })}
         </TabPersonCard>
       })}
+      <hr className="border-border" />
       <Section title="Bills" summary={<Badge>{plural(tab.bills.length, 'bill')}</Badge>} open={billsOpen} onToggle={() => setBillsExpanded(!billsOpen)}>
         <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.key} bill={bill} owner={false} receiptUrl={bill.receiptKey ? api.publicTabReceiptUrl(token, bill.receiptKey) : undefined} />)}</div>
       </Section>

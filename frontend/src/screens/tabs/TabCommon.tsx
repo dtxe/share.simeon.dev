@@ -26,13 +26,13 @@ export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: Dis
   if (!bills.length) return null
   const exclusions = totalExclusionCopy(bills)
   const amount = knownPersonAmount(totals.allocatedCents, bills)
-  return <section className={`${card} space-y-3`} aria-label="Tab total">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-sm text-foreground-muted">People’s total</span>
+  return <section className="space-y-1 text-sm text-foreground-muted" aria-label="Total shared">
+    <div className="flex flex-wrap items-center gap-2">
+      <span>Total shared</span>
       {!totals.complete && <Badge tone="attention">So far</Badge>}
+      <span className="ml-auto font-receipt tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</span>
     </div>
-    <p className="font-receipt text-2xl font-semibold tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</p>
-    {exclusions && <p className="text-sm text-foreground-muted">{exclusions}</p>}
+    {exclusions && <p>{exclusions}</p>}
   </section>
 }
 

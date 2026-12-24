@@ -87,6 +87,7 @@ function GuestSummary({ token, tab }: { token: string; tab: GuestTabDetail }) {
       </Link>)}
     </div>
     {!!tab.billPeople.length && <>
+      <hr className="border-border" />
       <div className="flex items-center justify-between"><h2 className="font-semibold">People</h2><Button variant="ghost" onClick={() => navigate('/people')}>{tab.totals.pendingPeopleCount ? 'Review people' : 'Edit people'}</Button></div>
       {tab.totals.pendingPeopleCount > 0 && <p className="text-sm text-warning">{plural(tab.totals.pendingPeopleCount, 'person', 'people')} to confirm</p>}
       {tab.billPeople.filter(person => !person.tabPersonId).map(person => {
