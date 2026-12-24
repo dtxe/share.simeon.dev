@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { Pencil } from 'lucide-react'
+import { Layers, Pencil } from 'lucide-react'
 import { useParams, useLocation } from 'wouter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useActiveOwner } from '../hooks/useActiveOwner'
@@ -160,6 +160,14 @@ export default function SettleScreen() {
       </div>
 
       <AllocationExplanation />
+
+      <Button variant="secondary" disabled={updateTitle.isPending || updateNotes.isPending || creatingShareLink || deleteBill.isPending}
+        onClick={async () => {
+          try { await notesField.current?.save() } catch { return }
+          if (active()) navigate(`/history?newTab=review&bill=${encodeURIComponent(session.id)}`)
+        }}>
+        <Layers size={16} aria-hidden="true" />Start a Tab with this bill
+      </Button>
 
       {session && <NotesField ref={notesField} notes={session.notes} onSave={(notes) => updateNotes.mutateAsync(notes)} />}
 
