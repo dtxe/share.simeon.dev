@@ -54,6 +54,35 @@ it('opens assignment when an existing complete bill hydrates', async () => {
   expect(screen.getByRole('status').textContent).toBe('1/1 assigned')
   expect(screen.getByRole('button', { name: /Receipt & items/ }).getAttribute('aria-expanded')).toBe('false')
 })
+
+it('waits for the saved bill revision before allowing another assignment', async () => {
+  const user = userEvent.setup()
+  let save!: () => void
+  let refresh!: (bill: SessionDetail) => void
+  const update = vi.spyOn(api, 'upsertPortion').mockReturnValue(new Promise<void>(resolve => { save = resolve }))
+  const split = vi.spyOn(api, 'splitEvenly').mockResolvedValue(undefined)
+  mount(detail)
+  await user.click(await screen.findByRole('button', { name: /^Food/ }))
+  const increase = screen.getByRole('button', { name: "Increase Alex's shares of Food" })
+  const evenly = screen.getByRole('button', { name: 'Assign to Alex' })
+  vi.mocked(api.getSession).mockReturnValue(new Promise(resolve => { refresh = resolve }))
+  await user.click(increase)
+  expect(update).toHaveBeenCalledWith('food', 'alex', 2, '1')
+  await user.click(increase)
+  expect(update).toHaveBeenCalledTimes(1)
+  await act(async () => save())
+  await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2))
+  await user.click(evenly)
+  expect(split).not.toHaveBeenCalled()
+  await act(async () => refresh({
+    ...detail, session: { ...detail.session, billRevision: '2' },
+    portions: [{ ...detail.portions[0], shares: 2 }],
+  }))
+  await waitFor(() => expect(increase.matches(':disabled')).toBe(false))
+  await user.click(increase)
+  expect(update).toHaveBeenLastCalledWith('food', 'alex', 3, '2')
+})
+
 it('opens the first incomplete section rather than treating hydration as user completion', async () => {
   mount({ ...detail, session: { ...detail.session, totalPaidCents: null } })
   expect(await screen.findByRole('button', { name: 'Preview incomplete' })).toHaveProperty('disabled', false)

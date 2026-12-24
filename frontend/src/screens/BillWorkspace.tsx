@@ -528,14 +528,17 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
           summary={complete.assign ? <Badge tone="positive">All assigned</Badge> : undefined}
           warn={!complete.assign ? <Badge tone="attention">{unassigned.length} to assign</Badge> : undefined}
         >
-          <AssignSection
-            people={people}
-            dishes={dishes}
-            portions={portions}
-            totalForPreview={session?.totalPaidCents ?? session?.subtotalCents ?? 0}
-            onAdjust={adjust}
-            onSplitEvenly={splitEvenly}
-          />
+          {/* All assignments share one bill revision, including changes for different people. */}
+          <fieldset disabled={saving || refreshFailed} className="min-w-0 disabled:opacity-60">
+            <AssignSection
+              people={people}
+              dishes={dishes}
+              portions={portions}
+              totalForPreview={session?.totalPaidCents ?? session?.subtotalCents ?? 0}
+              onAdjust={adjust}
+              onSplitEvenly={splitEvenly}
+            />
+          </fieldset>
         </Section>
       )}
       </fieldset>
