@@ -204,7 +204,8 @@ func TestTabGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("POST", edit+"/sessions", "", nil, 409)
+	call("POST", path+"/sessions", owner, nil, 409)
 	call("DELETE", path+"/edit-link", owner, nil, 204)
-	call("POST", edit+"/sessions", "", nil, 404)
+	call("POST", edit+"/sessions", owner, nil, 404)
 	call("GET", "/api/tab-view/"+view, "", nil, 200)
 }

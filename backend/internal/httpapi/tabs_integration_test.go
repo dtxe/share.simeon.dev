@@ -167,6 +167,65 @@ func TestTabsAPI(t *testing.T) {
 	if d.Totals.Mapped != 101 || d.Totals.Pending != 0 || d.People[0].Owed != 51 {
 		t.Fatalf("mapped: %+v", d)
 	}
+	t.Run("new Tab bills start with active confirmed people", func(t *testing.T) {
+		// Start from the same bills as Dinner, with independent identities.
+		var tab tabDetail
+		read := func(rec *httptest.ResponseRecorder) {
+			t.Helper()
+			tab = tabDetail{}
+			if err := json.Unmarshal(rec.Body.Bytes(), &tab); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read(call("POST", "/api/tabs", ownerToken, map[string]any{"title": "Trip", "billIds": bills[:2]}, 201))
+		url := "/api/tabs/" + tab.ID
+		read(call("PUT", url+"/people", ownerToken, map[string]any{"revision": tab.Revision, "people": []any{
+			map[string]any{"name": "Alex", "personIds": []string{people[0], people[2]}},
+			map[string]any{"name": "Alex", "personIds": []string{people[1]}},
+		}}, 200))
+		first, second := tab.People[0].ID, tab.People[1].ID
+		if _, err := pool.Exec(ctx, `INSERT INTO tab_people(tab_id,name,sort_order) VALUES($1,'Inactive',2)`, tab.ID); err != nil {
+			t.Fatal(err)
+		}
+		var pending struct{ ID string }
+		add := call("POST", "/api/sessions/"+bills[0]+"/people", ownerToken, map[string]string{"name": "Pending"}, 201)
+		if err := json.Unmarshal(add.Body.Bytes(), &pending); err != nil {
+			t.Fatal(err)
+		}
+		var link struct{ EditURL string }
+		if err := json.Unmarshal(call("POST", url+"/edit-link", ownerToken, nil, 200).Body.Bytes(), &link); err != nil {
+			t.Fatal(err)
+		}
+		guest := "/api/tab-edit/" + strings.TrimPrefix(link.EditURL, cfg.PublicBaseURL+"/edit/")
+		call("POST", url+"/sessions", otherToken, nil, 404)
+		for _, editor := range []struct{ path, token string }{{url, ownerToken}, {guest, ""}} {
+			var created struct{ ID string }
+			rec := call("POST", editor.path+"/sessions", editor.token, nil, 201)
+			if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+				t.Fatalf("missing bill ID: %s", rec.Body)
+			}
+			read(call("GET", url, ownerToken, nil, 200))
+			added := tab.Bills[len(tab.Bills)-1]
+			if added.ID != created.ID || added.PeopleCount != 2 || added.PayerID != nil || added.DishCount != 0 || tab.Totals.PendingPeople != 1 {
+				t.Fatalf("unexpected new bill: %+v, totals %+v", added, tab.Totals)
+			}
+			copies := tab.BillPeople[len(tab.BillPeople)-2:]
+			for i, want := range []string{first, second} {
+				p := copies[i]
+				if p.BillID != created.ID || p.Name != "Alex" || p.TabPersonID == nil || *p.TabPersonID != want || p.Owed != 0 {
+					t.Fatalf("wrong participant or mapping: %+v", p)
+				}
+			}
+			call("DELETE", "/api/people/"+copies[0].ID, ownerToken, nil, 200)
+			read(call("GET", url, ownerToken, nil, 200))
+			if tab.Bills[len(tab.Bills)-1].PeopleCount != 1 || tab.Bills[0].PeopleCount != 3 {
+				t.Fatal("removing a copy should affect only the new bill")
+			}
+		}
+		// Leave the shared fixtures intact for the remaining scenarios.
+		call("DELETE", "/api/people/"+pending.ID, ownerToken, nil, 200)
+		call("DELETE", url, ownerToken, nil, 204)
+	})
 	t.Run("payers and repayments", func(t *testing.T) {
 		var tab tabDetail
 		read := func(rec *httptest.ResponseRecorder) {

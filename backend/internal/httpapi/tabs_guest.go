@@ -90,25 +90,25 @@ func requireBillEditor(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 // Create and append atomically. Never accept an existing bill ID from a guest.
-func (s *Server) handleGuestAddBill(w http.ResponseWriter, r *http.Request) {
-	if !s.allowCreateSession(w, r) {
+func (s *Server) handleTabAddBill(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id, owner, ok := requireTabEditor(w, r)
+	if !ok || !s.allowCreateSession(w, r) {
+		return
+	}
+	if !validUUID(id) {
+		tabError(w, errTabInvalid)
 		return
 	}
 	ctx := r.Context()
-	g, ok := store.Guest(ctx)
-	if !ok {
-		tabError(w, pgx.ErrNoRows)
-		return
-	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		tabError(w, err)
 		return
 	}
 	defer tx.Rollback(ctx)
-	// Serialize appends before counting so simultaneous guests cannot exceed 50.
-	var id string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM tabs WHERE id=$1 AND edit_token=$2 AND owner_user_id=$3 FOR UPDATE`, g.TabID, g.Token, g.OwnerID).Scan(&id)
+	// Recheck access and serialize the capacity check and roster snapshot.
+	err = lockTab(ctx, tx, id, owner)
 	var count, order int
 	if err == nil {
 		err = tx.QueryRow(ctx, `SELECT count(*), COALESCE(max(sort_order),-1)+1 FROM tab_bills WHERE tab_id=$1`, id).Scan(&count, &order)
@@ -119,10 +119,26 @@ func (s *Server) handleGuestAddBill(w http.ResponseWriter, r *http.Request) {
 	}
 	var bill string
 	if err == nil {
-		err = tx.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id) VALUES($1) RETURNING id::text`, g.OwnerID).Scan(&bill)
+		err = tx.QueryRow(ctx, `INSERT INTO bill_sessions(owner_user_id) VALUES($1) RETURNING id::text`, owner).Scan(&bill)
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `INSERT INTO tab_bills(tab_id,bill_id,sort_order) VALUES($1,$2,$3)`, id, bill, order)
+	}
+	if err == nil {
+		// Copy each confirmed participant once, excluding identities left over
+		// from removed bills. Tab sort positions are unique even when names match.
+		_, err = tx.Exec(ctx, `
+			WITH added AS (
+				INSERT INTO people(session_id, name, sort_order)
+				SELECT $2, name, sort_order FROM tab_people
+				WHERE tab_id=$1 AND id IN (
+					SELECT tab_person_id FROM tab_person_mappings WHERE tab_id=$1
+				)
+				RETURNING id, sort_order
+			)
+			INSERT INTO tab_person_mappings(tab_id, bill_id, person_id, tab_person_id)
+			SELECT $1, $2, a.id, p.id FROM added a
+			JOIN tab_people p ON p.tab_id=$1 AND p.sort_order=a.sort_order`, id, bill)
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE tabs SET version=version+1, updated_at=now() WHERE id=$1`, id)

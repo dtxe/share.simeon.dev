@@ -90,6 +90,7 @@ func NewRouter(s *Server) http.Handler {
 		api.Get("/me/bills", s.handleListMyBills)
 		api.Get("/me/tabs", s.handleTabList)
 		api.Post("/tabs", s.handleTabCreate)
+		api.Post("/tabs/{id}/sessions", s.handleTabAddBill)
 		api.Get("/tabs/{id}", s.handleTabGet)
 		api.Patch("/tabs/{id}", s.handleTabPatch)
 		api.Put("/tabs/{id}/people", s.handleTabPeople)
@@ -117,7 +118,7 @@ func NewRouter(s *Server) http.Handler {
 		guest.Get("/", s.handleTabGet)
 		guest.Patch("/", s.handleTabPatch)
 		guest.Put("/people", s.handleTabPeople)
-		guest.Post("/sessions", s.handleGuestAddBill)
+		guest.Post("/sessions", s.handleTabAddBill)
 		s.billEditorRoutes(guest)
 	})
 
