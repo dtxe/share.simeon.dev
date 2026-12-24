@@ -30,7 +30,9 @@ summary, with no upload or scan.
 1. Call `open_tab` once. Read the existing people, bills and pending work.
 2. Per photo, call `upload_receipt_file` or `begin_receipt_upload` followed
    by a binary PUT. Pass the resulting `uploadId` to `attach_receipt` with
-   no existing destination for a new bill. Track each photo by its own IDs.
+   no existing destination for a new bill. Before attaching, name the Tab
+   and explain photo visibility once for the batch. Track each photo by its
+   own IDs.
 3. Poll `get_receipt_status` with the returned `scanId`. Call `get_bill`
    for saved dish IDs, actual total and latest bill revision. Compare with
    the original photo or `get_receipt_image` if a line looks wrong.
@@ -81,14 +83,33 @@ Caddy already proxies `/api/*`. Verify JSON responses through the proxy.
 
 **Same authority as a guest editor.** A bill edit affects every Tab using
 the source bill. Photos, amounts and Tab notes can be visible through live
-links immediately. Say this in tool descriptions, particularly for photo
-replacement and notes. Use explicit guest projections throughout. Omit bill
+links immediately. Mention note visibility in the `update_tab` description.
+Use explicit guest projections throughout. Omit bill
 notes, owner identity, link state, edit and view URLs, storage keys and raw
 model output.
 No history search, owner Tab creation, attaching existing private bills,
 removing memberships, deleting bills or Tabs, or managing links. Direct the
 user to the owner UI for those actions. Share tracks consumption. It cannot
 infer who paid or initiate transfers.
+
+### Explain photo visibility in chat
+
+Include this guidance in the agent instructions and the descriptions of
+`attach_receipt` and `update_tab_bills`. Before adding or replacing a photo
+on a Tab, or adding saved bills with photos, give one short, factual update
+in chat. Name the destination and say who can see the photos.
+
+> I’ll add both receipts to Weekend, where anyone with the Tab link can
+> see the photos.
+
+This is a heads-up. When the user clearly requested the action, proceed
+without waiting for a reply. One notice covers the batch, including retries.
+Ask which Tab only when the destination is unclear. When adding existing
+bills, also mention that Tab editors can change the originals. Describe what
+link holders can do without revealing URLs or claiming a link is active.
+For a replacement, mention that the new photo will appear wherever the bill
+is already shared. Skip the notice for staging or saving a new private bill
+in History. Keep existing safeguards for overwriting items and deleting data.
 
 ## Signed-in owner access
 
@@ -187,7 +208,7 @@ below. **Manage** adds the shared writes and owner operations below.
 | `list_bills` | Page through owned bills, including standalone bills. Filter by title or merchant, date range, receipt presence or Tab. Return IDs, dates, totals, readiness, receipt presence and Tab memberships |
 | `list_tabs` | Page through owned Tabs with optional title search. Return IDs, titles, bill counts and revisions |
 | `create_tab` | Create a private Tab from a title and 1–50 distinct owned bill IDs. Return the new Tab, revision and pending people |
-| `update_tab_bills` | Apply explicit `addBillIds` and `removeBillIds` to a given `tabId` and `revision` atomically. Preserve unchanged memberships and matches. Allow empty Tabs. Removing a bill keeps it in History |
+| `update_tab_bills` | Apply explicit `addBillIds` and `removeBillIds` to a given `tabId` and `revision` atomically. Mention photo visibility and guest editing before adding bills. Preserve unchanged memberships and matches. Allow empty Tabs. Removing a bill keeps it in History |
 | `delete_bill`, `delete_tab` | Require delete permission, explicit user intent and a preview showing affected memberships. Confirm against the previewed revision and membership set. Bill deletion removes memberships and queues the receipt for deletion. Tab deletion preserves all source bills |
 
 Owner `get_bill` and `edit_bill` also support bill notes, with a reminder
@@ -228,7 +249,7 @@ keeping totals independent of pagination. Never silently truncate a roster.
 | `begin_receipt_upload` | optional destination `billId` | Issue one upload ticket and `uploadId`. Omit destination for a new bill |
 | `upload_receipt_file` | host file object, optional `billId` | Native attachment adapter where available. Return staged `uploadId` |
 | `get_receipt_status` | `uploadId` or `scanId` | State, associated IDs, retry interval or safe error, and next action |
-| `attach_receipt` | `uploadId`, existing target's `billRevision` if applicable, `scan` default true, replacement flags | Consume upload, append or update the bound bill, return `billId`, revision and optional `scanId` |
+| `attach_receipt` | `uploadId`, existing target's `billRevision` if applicable, `scan` default true, replacement flags | Mention photo visibility before attaching to a Tab or replacing a shared photo. Consume upload, append or update the bound bill, return `billId`, revision and optional `scanId` |
 | `scan_receipt` | `billId`, `billRevision`, replacement flag if needed | Scan the stored photo without uploading again. Return `scanId` |
 | `get_receipt_image` | `billId` | On demand, return a bounded JPEG preview as MCP image content for visual verification, without a credentialed URL |
 
@@ -422,6 +443,10 @@ containing the edit token and avoid granting the agent an owner session.
    provider. Compare the example's IDs, cents, pending states and image
    with the owner and read-only views. Then repeat on both target agents.
    Include the following regressions.
+   - Inspect the chat transcript for two receipts added to a named Tab.
+     Expect one visibility notice before the first attachment, no extra
+     confirmation and no repeated notice on retry. Check adding saved bills
+     and replacing a shared photo too. A new private bill needs no notice.
    - Anonymous issuance denied, email and passkey accounts supported,
      one-time display, close and reopen, logout during creation, metadata
      isolation, expired token, independent revocation and source-account merge.
