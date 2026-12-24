@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"share/backend/internal/auth"
 	"share/backend/internal/store"
@@ -133,16 +134,22 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	removed, err := s.Store.RecentlyRemoved(r.Context(), id, userID)
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
 	summary := sessionSummary(*sess)
 	if sess.ShareToken != nil {
 		url := s.Cfg.PublicBaseURL + "/s/" + *sess.ShareToken
 		summary.ShareURL = &url
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"session":  summary,
-		"people":   people,
-		"dishes":   dishes,
-		"portions": portions,
+		"session":         summary,
+		"people":          people,
+		"dishes":          dishes,
+		"portions":        portions,
+		"recentlyRemoved": removed,
 	})
 }
 
@@ -373,6 +380,33 @@ func (s *Server) handleDeleteDish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (s *Server) handleRestoreDish(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		DeletionID uuid.UUID `json:"deletionId"`
+	}
+	billID, err := uuid.Parse(chi.URLParam(r, "id"))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&body) != nil || body.DeletionID == uuid.Nil || dec.Decode(new(any)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid restore request")
+		return
+	}
+	err = s.Store.RestoreDish(r.Context(), billID.String(), userID, body.DeletionID.String())
+	if errors.Is(err, store.ErrRestoreConflict) {
+		writeJSONError(w, http.StatusConflict, "This item can no longer be restored.")
+		return
+	}
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type updateDishBody struct {

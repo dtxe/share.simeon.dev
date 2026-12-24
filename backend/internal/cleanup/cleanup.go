@@ -20,6 +20,7 @@ type cleanupStore interface {
 	DeleteExpiredOTPCodes(context.Context) (int64, error)
 	DeleteExpiredWebauthnCeremonies(context.Context) (int64, error)
 	CleanupEmailIntakes(context.Context) error
+	CleanupDeletedDishes(context.Context) error
 	ClaimReceiptDeletions(context.Context, int) ([]store.ReceiptDeletion, error)
 	AckReceiptDeletion(context.Context, int64) error
 	RetryReceiptDeletion(context.Context, int64) error
@@ -59,6 +60,9 @@ func sweep(ctx context.Context, s cleanupStore, rs receipts.ReceiptStorage) {
 		log.Printf("cleanup: removed %d expired webauthn ceremonies", n)
 	}
 
+	if err := s.CleanupDeletedDishes(ctx); err != nil {
+		log.Printf("cleanup: deleted dishes: %v", err)
+	}
 	if err := s.CleanupEmailIntakes(ctx); err != nil {
 		log.Printf("cleanup: email intake retention failed")
 	}

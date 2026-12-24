@@ -294,6 +294,10 @@ func (s *Store) AddPerson(ctx context.Context, sessionID, ownerUserID, name stri
 // DeletePerson removes a person from a bill the caller owns (cascades their portions).
 func (s *Store) DeletePerson(ctx context.Context, personID, ownerUserID string) error {
 	return s.withBillLock(ctx, ownerUserID, billForPerson, personID, func(tx pgx.Tx, billID string) error {
+		// Only invalidate deletions that depended on this person.
+		if _, err := tx.Exec(ctx, `DELETE FROM deleted_dishes WHERE session_id=$1 AND portions ? ($2::uuid)::text`, billID, personID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM people WHERE id=$1 AND session_id=$2`, personID, billID)
 		if err == nil && tag.RowsAffected() == 0 {
 			return ErrNotFound
@@ -410,11 +414,20 @@ func (s *Store) withBillLock(ctx context.Context, owner, lookup, id string, fn f
 	})
 }
 
+// A new item list supersedes both active and recently removed dishes.
+func clearBillItems(ctx context.Context, tx pgx.Tx, billID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM deleted_dishes WHERE session_id=$1`, billID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM dishes WHERE session_id=$1`, billID)
+	return err
+}
+
 // ReplaceDishes replaces the whole item list, including its assignments.
 func (s *Store) ReplaceDishes(ctx context.Context, sessionID, ownerUserID string, dishes []NewDish) ([]Dish, error) {
 	out := make([]Dish, 0, len(dishes))
 	err := s.withBillLock(ctx, ownerUserID, billByID, sessionID, func(tx pgx.Tx, sessionID string) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM dishes WHERE session_id = $1`, sessionID); err != nil {
+		if err := clearBillItems(ctx, tx, sessionID); err != nil {
 			return err
 		}
 
@@ -493,7 +506,11 @@ func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d Ne
 	err := s.withBillLock(ctx, ownerUserID, billByID, sessionID, func(tx pgx.Tx, billID string) error {
 		err := tx.QueryRow(ctx, `
 			INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
-			VALUES ($1, $2, $3, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM dishes WHERE session_id = $1), $4)
+			VALUES ($1, $2, $3, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM (
+				SELECT sort_order FROM dishes WHERE session_id=$1
+				UNION ALL
+				SELECT sort_order FROM deleted_dishes WHERE session_id=$1 AND expires_at > statement_timestamp()
+			) positions), $4)
 			RETURNING id::text, sort_order
 		`, billID, d.Name, d.UnitPriceCents, source).Scan(&dish.ID, &dish.SortOrder)
 		if err != nil {
@@ -541,6 +558,9 @@ func (s *Store) UpdateDish(ctx context.Context, dishID, ownerUserID string, name
 
 func (s *Store) DeleteDish(ctx context.Context, dishID, ownerUserID string) error {
 	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
+		if err := saveRemovedDish(ctx, tx, billID, dishID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM dishes WHERE id=$1 AND session_id=$2`, dishID, billID)
 		if err != nil {
 			return err
@@ -558,7 +578,7 @@ func recalculateSubtotal(ctx context.Context, tx pgx.Tx, billID string) error {
 			SELECT COALESCE(SUM(ROUND(unit_price_cents * quantity)),0)::bigint
 			FROM dishes WHERE session_id=$1
 		),updated_at=clock_timestamp() WHERE id=$1
-    `, billID)
+	`, billID)
 	return err
 }
 
