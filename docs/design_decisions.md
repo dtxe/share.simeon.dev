@@ -28,7 +28,7 @@ Running log of decisions that aren't obvious from the code. Full original plan: 
 - **Go + chi** backend, **Postgres** (pgx/v5) durable store, **Redis** for ephemeral counters only (rate limits, LLM daily spend cap) — never identity data.
 - **Vite + React**, Tailwind v4, custom app-specific primitives (`Button`, `Section`, `SegmentedControl`, `Stepper`, `Avatar`) plus `vaul` only for bottom drawers. No shadcn/ui catalog was installed; the shipped UI is bespoke and small. `wouter` for routing over react-router (app only has a handful of routes).
 - **mise** pins Go/Node versions and defines dev tasks; docker compose is still the actual runtime.
-- Go pinned to **1.25** (bumped up from an initial 1.22 pin once it became clear current chi/pgx/migrate/go-redis/go-webauthn releases all require 1.24+). Backend dev hot reload via `air@latest`. Backend's dev-only host port is `8081` (not `8080`) to avoid clashing with the frontend prod nginx image's `8080:80` mapping when compose merges base + override files.
+- Go **1.26.12** is pinned in `.mise.toml`, `backend/go.mod` and all three Go image builders. Keeping the builds and vulnerability checks on the same supported patch release makes standard library findings comparable. Backend development uses Air on host port `8081`.
 - **docker compose** services: postgres, redis, backend, frontend. OTP email always uses a configured real SMTP relay; no local SMTP catcher is part of the stack.
 
 ## Identity: anonymous by default, email/passkey as optional upgrades
@@ -116,7 +116,6 @@ Went through several rounds of direction before landing here — earlier sketche
 ## Implementation notes (things that bit us during scaffolding)
 - `go:embed` cannot reference parent directories (`../../migrations` fails) — migrations live at `backend/internal/db/migrations/`, embedded from within the `db` package itself, not at the top-level `backend/migrations/` an earlier sketch assumed.
 - `golang-migrate`'s `iofs` source requires `{version}_{name}.up.sql` / `.down.sql` filenames, not bare `.sql` — every migration needs both files even though we only call `.Up()` at boot.
-- Toolchain: started pinned to Go 1.22 per the original plan, but current chi/pgx/migrate/go-redis/go-webauthn releases all require Go 1.24+ — bumped the pin to **1.25** everywhere (`.mise.toml`, `docker/backend.Dockerfile`, `go.mod`).
 - Header-transport identity mode (`ANON_IDENTITY_TRANSPORT=header`) returns the new session token via an `X-Anon-Session-Token` response header (CORS-exposed) rather than a JSON body field — keeps the `Identify` middleware fully generic across every handler instead of coupling it to specific response shapes.
 
 ## Frontend: thin client over the live API, not a local-first reducer
