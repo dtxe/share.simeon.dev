@@ -59,6 +59,27 @@ func TestRunSkipsRetryWhenSubtotalMatches(t *testing.T) {
 	}
 }
 
+func TestRunReconcilesMandateWithoutRetry(t *testing.T) {
+	for _, args := range []string{
+		`{"items":[{"name":"Lunch","priceCents":2000,"quantity":1},{"name":"5% SF Employee Mandate","priceCents":100,"quantity":1}],"subtotalCents":2000,"totalPaidCents":2300}`,
+		`{"items":[{"name":"Lunch","priceCents":2000,"quantity":1}],"subtotalCents":2100,"feesCents":100,"totalPaidCents":2300}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeToolCallResponse(w, "call_1", args)
+		}))
+		client := openaicompat.New(srv.URL, "test-key", fakeMinimaxModel)
+		result, err := New(client, "fireworks", fakeMinimaxModel, 1, 1).Run(t.Context(), []byte("image"), "image/jpeg")
+		srv.Close()
+		if err != nil || len(result.Attempts) != 1 || result.SubtotalMatched == nil || !*result.SubtotalMatched {
+			t.Fatalf("expected one reconciled attempt, got %+v, err=%v", result, err)
+		}
+		got := result.Receipt
+		if len(got.Items) != 1 || got.Items[0].Name != "Lunch" || got.SubtotalCents != 2000 || got.FeesCents != 100 || got.TotalPaidCents != 2300 {
+			t.Fatalf("unexpected receipt: %+v", got)
+		}
+	}
+}
+
 func TestRunRetriesOnMismatchWithFullHistoryAndUsesSecondAttempt(t *testing.T) {
 	var callCount int
 	var gotBodies []map[string]any

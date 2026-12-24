@@ -61,7 +61,7 @@ export function AssignSection({
         ]}
       />
       <p className="text-xs text-foreground-muted">Same split, two views. Shares are relative, not quantities: 1 each splits equally; 2 and 1 split ⅔ and ⅓.</p>
-      <p className="text-xs text-foreground-muted">Item amounts exclude tax/tip. Person totals include the entered total's adjustment.</p>
+      <p className="text-xs text-foreground-muted">Item amounts exclude tax, fees and tip. Each person’s total includes their share.</p>
 
       {mode === 'item' ? (
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">

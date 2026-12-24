@@ -47,7 +47,7 @@ export function PersonBreakdownCard({
     const pct = (mine / total) * 100
     lines.push({ label: d.name, pct: `${formatShare(mine)}/${formatShare(total)} ${Number.isInteger(pct) ? '=' : '≈'} ${Number(pct.toFixed(1))}%`, cents: base })
   }
-  const taxTip = owedCents - baseSum
+  const adjustment = owedCents - baseSum
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-surface">
@@ -75,11 +75,11 @@ export function PersonBreakdownCard({
               <span>{formatCents(line.cents)}</span>
             </div>
           ))}
-          {Math.abs(taxTip) >= 1 && (
+          {Math.abs(adjustment) >= 1 && (
             <div className="flex items-center justify-between gap-2 py-0.5 text-foreground-muted">
               <span />
-              <span className="flex-1 truncate px-2">{adjustmentCents == null || adjustmentCents === 0 ? 'Rounding' : adjustmentCents > 0 ? 'Tax/tip & rounding' : 'Discount & rounding'}</span>
-              <span>{formatCents(taxTip)}</span>
+              <span className="flex-1 px-2">{adjustmentCents == null || adjustmentCents === 0 ? 'Rounding' : adjustmentCents > 0 ? 'Tax, fees, tip & rounding' : 'Discount & rounding'}</span>
+              <span>{formatCents(adjustment)}</span>
             </div>
           )}
           <div className="mt-1 flex items-center justify-between gap-2 border-t border-dashed border-border pt-1 font-semibold">

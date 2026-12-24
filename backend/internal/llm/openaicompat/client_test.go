@@ -35,6 +35,10 @@ func TestExtractReceiptParsesResponse(t *testing.T) {
 		if !gotBody.ToolChoice.Required || len(gotBody.Tools) != 2 || gotBody.Tools[0].Function.Name != extractFunctionName || gotBody.Tools[1].Function.Name != interimCalculationFunctionName {
 			t.Errorf("expected required choice with extraction and calculator tools, got choice=%+v tools=%+v", gotBody.ToolChoice, gotBody.Tools)
 		}
+		properties, _ := gotBody.Tools[0].Function.Parameters["properties"].(map[string]any)
+		if properties["feesCents"] == nil {
+			t.Error("missing feesCents in receipt schema")
+		}
 		calculatorSchema := gotBody.Tools[1].Function.Parameters
 		required, ok := calculatorSchema["required"].([]any)
 		if !ok || len(required) != 1 || required[0] != "item" {

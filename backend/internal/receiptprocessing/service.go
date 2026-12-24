@@ -334,8 +334,13 @@ func validatedReceipt(receipt llm.ExtractedReceipt) ([]store.NewDish, store.Sess
 		patch.BillDate = &date
 	}
 	total := receipt.TotalPaidCents
-	if total <= 0 && receipt.SubtotalCents > 0 && receipt.SubtotalCents <= maxMoney && receipt.TipCents > 0 && receipt.TipCents <= maxMoney {
-		total = receipt.SubtotalCents + receipt.TipCents
+	// Keep the existing subtotal + tip fallback. Only add fees if the
+	// subtotal reconciles to purchases, so we can't count a fee twice.
+	feesReconciled := receipt.FeesCents == 0 ||
+		(receipt.FeesCents > 0 && receipt.FeesCents <= maxMoney && receipt.SubtotalCents == subtotal)
+	if total <= 0 && feesReconciled && receipt.SubtotalCents > 0 && receipt.SubtotalCents <= maxMoney &&
+		receipt.TipCents > 0 && receipt.TipCents <= maxMoney {
+		total = receipt.SubtotalCents + receipt.TipCents + receipt.FeesCents
 	}
 	if total > 0 && total <= maxMoney {
 		patch.TotalPaidCents = &total

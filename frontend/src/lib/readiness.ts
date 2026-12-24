@@ -7,7 +7,7 @@ export function splitReadiness(result: BreakdownResult | undefined, itemCount: n
   if (!result) reason = 'Calculating split…'
   else if (itemCount === 0) reason = publicView ? 'This bill has no items yet.' : 'Add at least one item.'
   else if (peopleCount === 0) reason = publicView ? 'The people sharing this bill have not been added yet.' : 'Add the people sharing this bill.'
-  else if (totalPaidCents == null) reason = publicView ? 'The bill owner has not entered the total paid yet.' : 'Enter the total paid, including tax and tip.'
+  else if (totalPaidCents == null) reason = publicView ? 'The bill owner has not entered the total paid yet.' : 'Enter the total paid, including tax, fees and tip.'
   else if ((result.unassignedDishIds?.length ?? 0) > 0) {
     const count = result.unassignedDishIds!.length
     reason = `${count} ${count === 1 ? 'item is' : 'items are'} still unassigned.`

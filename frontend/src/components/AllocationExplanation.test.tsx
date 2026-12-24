@@ -6,7 +6,7 @@ import { formatDate } from '../lib/date'
 
 it('keeps public guidance read-only and detailed help collapsed', () => {
   render(<AllocationExplanation publicView />)
-  expect(screen.getByText(/Tax, tip and discounts/)).toBeTruthy()
+  expect(screen.getByText(/Tax, fees, tip and discounts/)).toBeTruthy()
   expect(screen.queryByText(/Add payment instructions/)).toBeNull()
   expect(screen.getByText(/Ask the bill owner/)).toBeTruthy()
   expect(document.querySelector('details')?.open).toBe(false)

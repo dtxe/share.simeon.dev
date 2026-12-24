@@ -117,7 +117,7 @@ it('waits for total saves and invalidates cached server breakdowns before review
   await screen.findByRole('button', { name: 'Divvy up' })
   await user.click(screen.getByRole('button', { name: /Total paid/ }))
   vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, session: { ...detail.session, totalPaidCents: 200 } })
-  const input = screen.getByLabelText('Total paid, including tax and tip ($)')
+  const input = screen.getByLabelText('Total paid, including tax, fees and tip ($)')
   await user.clear(input)
   await user.type(input, '2.00')
   fireEvent.blur(input)
@@ -145,7 +145,7 @@ it('keeps Tab context and waits for draft saves and refreshed source data before
     <Route path="/bill/:id"><BillWorkspace /></Route>
     <Route path="/tab/:id">Tab destination</Route>
   </Switch></Router></QueryClientProvider>)
-  const input = await screen.findByLabelText('Total paid, including tax and tip ($)')
+  const input = await screen.findByLabelText('Total paid, including tax, fees and tip ($)')
   await waitFor(() => expect(screen.getByRole('button', { name: 'Total paid' }).getAttribute('aria-expanded')).toBe('true'))
   await waitFor(() => expect((screen.getByRole('button', { name: 'Back to Tab' }) as HTMLButtonElement).disabled).toBe(false))
   const user = userEvent.setup()

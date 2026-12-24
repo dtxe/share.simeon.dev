@@ -38,7 +38,7 @@ export default function SharedView() {
 
   const subtotalCents = data.subtotalCents
   const totalPaidCents = data.totalPaidCents
-  const taxTip = totalPaidCents != null ? totalPaidCents - subtotalCents : null
+  const adjustment = totalPaidCents != null ? totalPaidCents - subtotalCents : null
   const readiness = splitReadiness(data.result, data.dishes?.length ?? 1, data.people.length, totalPaidCents, true)
 
   return (
@@ -54,10 +54,10 @@ export default function SharedView() {
           <span className="text-foreground-muted">Subtotal</span>
           <span>{formatCents(subtotalCents)}</span>
         </div>
-        {taxTip != null && (
+        {adjustment != null && (
           <div className="flex justify-between border-t border-dashed border-border pt-1">
-            <span className="text-foreground-muted">{taxTip >= 0 ? 'Taxes & tip' : 'Discount'}</span>
-            <span>{formatCents(taxTip)}</span>
+            <span className="text-foreground-muted">{adjustment >= 0 ? 'Tax, fees & tip' : 'Discount'}</span>
+            <span>{formatCents(adjustment)}</span>
           </div>
         )}
         <div className="flex justify-between border-t border-dashed border-border pt-1 text-base font-semibold">
@@ -80,7 +80,7 @@ export default function SharedView() {
           const person = data.people.find((person) => person.id === p.personId)
           if (!person) return null
           return canExpand ? (
-            <PersonBreakdownCard key={p.personId} person={person} owedCents={p.owedCents} dishes={dishes} portions={portions} adjustmentCents={taxTip} />
+            <PersonBreakdownCard key={p.personId} person={person} owedCents={p.owedCents} dishes={dishes} portions={portions} adjustmentCents={adjustment} />
           ) : (
             <div key={p.personId} className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
               <span className="font-medium">{person.name}</span>

@@ -81,7 +81,7 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, fromReceipt, o
   }
 
   return <div ref={editor} className="flex flex-col gap-2">
-    <label htmlFor="total-paid" className="text-sm">Total paid, including tax and tip ($)</label>
+    <label htmlFor="total-paid" className="text-sm">Total paid, including tax, fees and tip ($)</label>
     <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-4 py-3">
       <span className="text-lg">$</span>
       <input id="total-paid" inputMode="decimal" value={value} readOnly={saving} disabled={saving} aria-invalid={invalid}
