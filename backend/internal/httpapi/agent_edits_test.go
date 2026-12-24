@@ -192,6 +192,14 @@ func TestAgentEditWorkflow(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM receipt_deletion_queue WHERE path=$1)`, path).Scan(&queued); err != nil || !queued {
 		t.Fatal("receipt not queued", err)
 	}
+	autofilled := call(guest, "create_bill", obj{"title": "Breakfast"}, 201)
+	if rows := autofilled["people"].([]any); len(rows) != 1 || rows[0].(obj)["name"] != "Jo" || rows[0].(obj)["id"] == foreignPerson {
+		t.Fatal("expected a fresh copy of the confirmed participant", autofilled)
+	}
+	explicit := call(auth, "create_bill", obj{"tabId": tabID, "people": obj{"add": []obj{{"key": "a", "name": "Ana"}}}}, 201)
+	if rows := explicit["people"].([]any); len(rows) != 1 || rows[0].(obj)["name"] != "Ana" {
+		t.Fatal("explicit people should override autofill", explicit)
+	}
 	tabPreview := call(auth, "delete_tab", obj{"tabId": tabID, "dryRun": true}, 200)
 	call(auth, "delete_tab", obj{"tabId": tabID, "previewId": tabPreview["previewId"]}, 200)
 	call(auth, "get_bill", obj{"billId": privateID}, 200)

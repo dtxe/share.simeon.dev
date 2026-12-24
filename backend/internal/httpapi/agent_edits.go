@@ -66,7 +66,7 @@ func (s *Server) agentEdit(ctx context.Context, tx pgx.Tx, a agentAccess, op str
 
 // The caller has checked the destination under lock. Never append an existing
 // private bill here. A reserved ID that is already in use fails the insert.
-func insertAgentBill(ctx context.Context, tx pgx.Tx, a agentAccess, tab, bill string) error {
+func insertAgentBill(ctx context.Context, tx pgx.Tx, a agentAccess, tab, bill string, prefill bool) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO bill_sessions(id,owner_user_id) VALUES($1,$2)`, bill, a.OwnerID); err != nil {
 		return err
 	}
@@ -80,6 +80,11 @@ func insertAgentBill(ctx context.Context, tx pgx.Tx, a agentAccess, tab, bill st
 	}
 	if tag.RowsAffected() != 1 {
 		return errFullTab
+	}
+	if prefill {
+		if err := seedTabBillPeople(ctx, tx, tab, bill); err != nil {
+			return err
+		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE tabs SET version=version+1,updated_at=now() WHERE id=$1`, tab)
 	return err
@@ -278,7 +283,7 @@ func agentChangeBill(ctx context.Context, tx pgx.Tx, a agentAccess, op string, b
 	}
 	if op == "create_bill" {
 		req.BillID = uuid.NewString()
-		if err = insertAgentBill(ctx, tx, a, tab, req.BillID); err != nil {
+		if err = insertAgentBill(ctx, tx, a, tab, req.BillID, req.People.Add == nil); err != nil {
 			return nil, err
 		}
 	}

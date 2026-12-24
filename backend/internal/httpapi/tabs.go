@@ -102,6 +102,26 @@ func ownedBills(ctx context.Context, tx pgx.Tx, owner string, ids []string) erro
 	}
 	return nil
 }
+
+// The caller has locked the Tab and appended a fresh bill in this transaction.
+func seedTabBillPeople(ctx context.Context, tx pgx.Tx, id, bill string) error {
+	// Copy each confirmed participant once, excluding identities left over
+	// from removed bills. Tab sort positions are unique even when names match.
+	_, err := tx.Exec(ctx, `
+		WITH added AS (
+			INSERT INTO people(session_id, name, sort_order)
+			SELECT $2, name, sort_order FROM tab_people
+			WHERE tab_id=$1 AND id IN (
+				SELECT tab_person_id FROM tab_person_mappings WHERE tab_id=$1
+			)
+			RETURNING id, sort_order
+		)
+		INSERT INTO tab_person_mappings(tab_id, bill_id, person_id, tab_person_id)
+		SELECT $1, $2, a.id, p.id FROM added a
+		JOIN tab_people p ON p.tab_id=$1 AND p.sort_order=a.sort_order`, id, bill)
+	return err
+}
+
 func replaceTabBills(ctx context.Context, tx pgx.Tx, id string, ids []string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM tab_bills WHERE tab_id=$1 AND NOT (bill_id=ANY($2::uuid[]))`, id, ids); err != nil {
 		return err

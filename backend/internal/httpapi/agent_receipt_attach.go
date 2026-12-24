@@ -139,7 +139,7 @@ func (s *Server) attachReceipt(ctx context.Context, tx pgx.Tx, a agentAccess, re
 		if err := s.agentAllowCreate(ctx, a.IP); err != nil {
 			return nil, err
 		}
-		if err := insertAgentBill(ctx, tx, a, p.tab, p.bill); err != nil {
+		if err := insertAgentBill(ctx, tx, a, p.tab, p.bill, true); err != nil {
 			return nil, err
 		}
 	} else {

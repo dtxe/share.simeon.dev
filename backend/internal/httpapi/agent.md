@@ -121,7 +121,11 @@ receipt indicates another currency. Include `tabId` on owner Tab reads and
 edits. A bill edit affects all Tabs using that bill.
 
 - `create_bill` accepts initial edits for manual entry. Owner calls can
-  include `tabId` to append it. `edit_bill` takes `billId`, `billRevision`
+  include `tabId` to append it. New Tab bills, including photo uploads,
+  start with confirmed people on current bills. Check the returned people
+  before adding more. Supply `people.add` on `create_bill` to specify the
+  whole list instead, or an empty array to start with nobody.
+- `edit_bill` takes `billId`, `billRevision`
   and just the desired changes. Patch `title`, `restaurantName`, `billDate`,
   `totalPaidCents` and owner-only `notes` (visible on bill links).
   Use `people` and `dishes` with `add`, `update` and `remove` lists.
