@@ -59,7 +59,20 @@ export interface RemovedDish {
   expiresAt: string
 }
 
+export interface DishEdit {
+  editId: string
+  dishId: string
+  name: string
+  unitPriceCents: number
+  previousName: string | null
+  previousUnitPriceCents: number | null
+  expiresAt: string
+}
+
+export type DishChange = RemovedDish | DishEdit
+
 export interface SessionDetail {
+  recentEdits?: DishEdit[]
   recentlyRemoved?: RemovedDish[]
   session: SessionSummary
   people: Person[]
@@ -214,8 +227,11 @@ export const api = {
   addDish: (sessionId: string, dish: { name: string; unitPriceCents: number }) =>
     request<Dish>(`/sessions/${enc(sessionId)}/dishes`, { method: 'POST', body: JSON.stringify(dish) }),
   updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) =>
-    request<void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    request<{ editId: string }>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteDish: (dishId: string) => request<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE' }),
+
+  undoDishEdit: (sessionId: string, editId: string) =>
+    request<void>(`/sessions/${enc(sessionId)}/dishes/undo-edit`, { method: 'POST', body: JSON.stringify({ editId }) }),
 
   restoreDish: (sessionId: string, deletionId: string) =>
     request<void>(`/sessions/${enc(sessionId)}/dishes/restore`, { method: 'POST', body: JSON.stringify({ deletionId }) }),

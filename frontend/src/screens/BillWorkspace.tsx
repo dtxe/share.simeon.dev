@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useLocation, useSearch } from 'wouter'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RecentlyRemoved, UndoNotice } from '../components/DishUndo'
+import { DishHistory, UndoNotice } from '../components/DishUndo'
 import { useDishUndo } from '../hooks/useDishUndo'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
@@ -13,7 +13,7 @@ import { PeopleSection } from '../sections/PeopleSection'
 import { TotalPaidSection } from '../sections/TotalPaidSection'
 import { AssignSection } from '../sections/AssignSection'
 import { useEnsureSession } from '../hooks/useEnsureSession'
-import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail, type RemovedDish } from '../lib/api'
+import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail, type DishChange } from '../lib/api'
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
 import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
@@ -124,7 +124,7 @@ export default function BillWorkspace() {
 
   const refreshFailed = isRefetchError || tabRefreshFailed || (isPaused && !!data)
   const undoBlocked = receiptBusy || pendingPortions > 0 || refreshFailed
-  const undo = useDishUndo(routeId, data?.recentlyRemoved, undoBlocked, write, invalidate)
+  const undo = useDishUndo(routeId, data, undoBlocked, write, invalidate)
   const fields = useRef<HTMLFieldSetElement>(null)
   const focusIndex = useRef<number | null>(null)
 
@@ -145,10 +145,10 @@ export default function BillWorkspace() {
   }, [undo.pending])
 
   const undoControls = {
-    disabled: undoBlocked || undo.pending,
-    onRestore: (item: RemovedDish) => {
-      rememberFocus()
-      undo.restore(item)
+    disabled: undoBlocked || undo.pending || writeCount > 0,
+    onUndo: (item: DishChange) => {
+      rememberFocus(dishes.findIndex(d => d.id === item.dishId))
+      undo.apply(item)
     },
   }
 
@@ -269,10 +269,11 @@ export default function BillWorkspace() {
     openCreatedBill(id, true)
   })
   const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
-    await api.updateDish(dishId, patch)
+    const result = await api.updateDish(dishId, patch)
     if (routeId) {
       await invalidate(routeId)
       if (qc.getQueryState(['session', routeId])?.status === 'error') throw new Error('Could not refresh item')
+      if (result?.editId) undo.editSaved(result.editId)
     }
   })
 
@@ -414,7 +415,8 @@ export default function BillWorkspace() {
             setOpen((prev) => ({ ...prev, receipt: false, people: true }))
           }}
         />
-        <RecentlyRemoved items={undo.items} {...undoControls} />
+        <DishHistory kind="edits" items={undo.edits} {...undoControls} />
+        <DishHistory kind="removals" items={undo.items} {...undoControls} />
       </Section>
 
       <Section
@@ -476,7 +478,7 @@ export default function BillWorkspace() {
             {undo.error && <div role="alert" className="flex items-center gap-2 text-xs text-danger">
               {undo.error}<Button variant="ghost" size="sm" onClick={undo.clearError}>Dismiss</Button>
             </div>}
-            {undo.notice && <UndoNotice key={undo.notice.deletionId} item={undo.notice} onDismiss={undo.dismiss} {...undoControls} />}
+            {undo.notice && <UndoNotice key={undo.noticeId} item={undo.notice} onDismiss={undo.dismiss} {...undoControls} />}
           </>
         )}
         <p id="review-prerequisite" role="status" className="text-xs text-foreground-muted">{reviewHint}</p>

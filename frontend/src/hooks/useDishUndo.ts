@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, ApiError, type RemovedDish, type SessionDetail } from '../lib/api'
+import { api, ApiError, type DishChange, type SessionDetail } from '../lib/api'
 import { identityGeneration, isOwnerActive } from '../lib/identity'
 
 type Change = { kind: 'delete'; dishId: string; saved: Promise<boolean> }
-  | { kind: 'restore'; item: RemovedDish }
+  | { kind: 'undo'; item: DishChange }
 
 export function useDishUndo(
   billId: string | undefined,
-  removed: RemovedDish[] = [],
+  data: SessionDetail | undefined,
   blocked: boolean,
   write: (operation: () => Promise<void>) => Promise<void>,
   invalidate: (id: string) => Promise<unknown>,
@@ -29,13 +29,28 @@ export function useDishUndo(
   // Refresh the visible list at the next deadline, even if the user stays
   // on this bill. The server checks the actual deadline again on restore.
   const [, tick] = useState(0)
-  const items = removed.filter(item => Date.parse(item.expiresAt) > Date.now())
-  const nextExpiry = Math.min(...items.map(item => Date.parse(item.expiresAt)))
+  const now = Date.now()
+  const unexpired = (item: DishChange) => Date.parse(item.expiresAt) > now
+  const items = data?.recentlyRemoved?.filter(unexpired) ?? []
+  const edits = data?.recentEdits?.filter(unexpired) ?? []
+  const nextExpiry = Math.min(...[...items, ...edits].map(item => Date.parse(item.expiresAt)))
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return
     const timer = window.setTimeout(() => tick(n => n + 1), Math.max(0, nextExpiry - Date.now()))
     return () => window.clearTimeout(timer)
   }, [nextExpiry])
+
+  // A blur save can finish while the user is already removing that row.
+  // Give the pending removal precedence over its intermediate edit notice.
+  function editSaved(editId: string) {
+    if (!editId || running.current || !mounted.current) return
+    const current = qc.getQueryData<SessionDetail>(['session', billId])
+    const edit = current?.recentEdits?.find(row => row.editId === editId)
+    if (!edit) return
+    setError('')
+    setNoticeId(editId)
+    setAnnouncement(`Edited ${edit.name}. Undo available.`)
+  }
 
   async function change(action: Change) {
     if (!billId || running.current || blocked) return
@@ -54,6 +69,7 @@ export function useDishUndo(
         let failure: unknown
         try {
           if (action.kind === 'delete') await api.deleteDish(action.dishId)
+          else if ('editId' in action.item) await api.undoDishEdit(billId, action.item.editId)
           else await api.restoreDish(billId, action.item.deletionId)
         } catch (err) {
           // The server may have committed before we lost the response.
@@ -73,14 +89,21 @@ export function useDishUndo(
           } else if (failure) {
             setError('Could not confirm removal. Check the item list and try again.')
           }
-        } else if (!failure) {
-          setAnnouncement(`Restored ${action.item.name}.`)
+          return
+        }
+        const { item } = action
+        const edit = 'editId' in item
+        if (!failure) {
+          setAnnouncement(edit ? `Undid edit to ${item.name}.` : `Restored ${item.name}.`)
         } else if (failure instanceof ApiError && [404, 409].includes(failure.status)) {
-          setError('This item can no longer be restored.')
+          setError(edit ? 'This edit can no longer be undone. Check recent edits.' : 'This item can no longer be restored.')
         } else {
-          setError(recent.some(row => row.deletionId === action.item.deletionId)
-            ? 'Could not restore the item. Try Undo again.'
-            : 'Could not confirm the restore. Check the updated item list.')
+          const retryable = edit
+            ? current.data?.recentEdits?.some(row => row.editId === item.editId)
+            : recent.some(row => row.deletionId === item.deletionId)
+          setError(retryable
+            ? 'Could not undo this change. Try Undo again.'
+            : 'Could not confirm the undo. Check the updated item list.')
         }
       })
     } finally {
@@ -90,10 +113,10 @@ export function useDishUndo(
   }
 
   return {
-    items, pending, error, announcement, dismiss,
-    notice: items.find(row => row.deletionId === noticeId),
+    items, edits, editSaved, pending, error, announcement, dismiss, noticeId,
+    notice: items.find(row => row.deletionId === noticeId) ?? edits.find(row => row.editId === noticeId),
     clearError: () => setError(''),
     remove: (dishId: string, saved: Promise<boolean>) => change({ kind: 'delete', dishId, saved }),
-    restore: (item: RemovedDish) => void change({ kind: 'restore', item }),
+    apply: (item: DishChange) => void change({ kind: 'undo', item }),
   }
 }

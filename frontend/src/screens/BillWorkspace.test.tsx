@@ -229,7 +229,7 @@ it('waits for a blur save before deleting and prevents review during deletion', 
   const client = mount(detail)
   const user = await openItems()
   let finish!: () => void
-  const save = vi.spyOn(api, 'updateDish').mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  const save = vi.spyOn(api, 'updateDish').mockReturnValue(new Promise<{ editId: string }>(resolve => { finish = () => resolve({ editId: 'edit' }) }))
   const remove = vi.spyOn(api, 'deleteDish').mockImplementation(async () => {
     vi.mocked(api.getSession).mockResolvedValue(removedDetail())
   })
@@ -332,7 +332,7 @@ it('does not continue a pending deletion under a new identity', async () => {
   mount(detail)
   const user = await openItems()
   let finish!: () => void
-  vi.spyOn(api, 'updateDish').mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  vi.spyOn(api, 'updateDish').mockReturnValue(new Promise<{ editId: string }>(resolve => { finish = () => resolve({ editId: 'edit' }) }))
   const remove = vi.spyOn(api, 'deleteDish')
   await user.type(screen.getByLabelText('Name for Food'), ' for two')
   await user.click(screen.getByRole('button', { name: 'Remove Food' }))
@@ -364,4 +364,84 @@ it('pauses the quick undo timeout during interaction and leaves the longer recov
   } finally {
     vi.useRealTimers()
   }
+})
+
+function editedDetail(): SessionDetail {
+  return {
+    ...detail,
+    session: { ...detail.session, subtotalCents: 0 },
+    dishes: [{ ...detail.dishes[0], unitPriceCents: 0 }],
+    recentEdits: [{
+      editId: 'free', dishId: 'food', name: 'Food', unitPriceCents: 0,
+      previousUnitPriceCents: 100, previousName: null, expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    }],
+  }
+}
+
+it('offers quick undo for a price edit, reconciles the row and preserves unsaved additions', async () => {
+  const client = mount(detail)
+  const user = await openItems()
+  const price = screen.getByLabelText('Price for Food') as HTMLInputElement
+  vi.spyOn(api, 'updateDish').mockResolvedValue({ editId: 'free' })
+  vi.mocked(api.getSession).mockResolvedValue(editedDetail())
+  await user.clear(price)
+  await user.type(price, '0')
+  await user.tab()
+  await screen.findByText('Edited Food. Undo available.')
+  expect(api.updateDish).toHaveBeenCalledExactlyOnceWith('food', { unitPriceCents: 0 })
+  expect(price.value).toBe('0.00')
+  await user.type(screen.getByLabelText('Item name'), 'Draft')
+  client.setQueryData(['breakdown', 'test'], {})
+  client.setQueryData(['tabs', 'tab'], {})
+  vi.mocked(api.getSession).mockResolvedValue(detail)
+  const undo = vi.spyOn(api, 'undoDishEdit').mockResolvedValue(undefined)
+  const quick = screen.getByText('Edited Food. Undo available.').parentElement!
+  const button = quick.querySelector('button[aria-label^="Undo edit"]')!
+  expect(button.getAttribute('aria-label')).toContain('$1.00 → $0.00')
+  await user.click(button)
+  await screen.findByText('Undid edit to Food.')
+  expect(undo).toHaveBeenCalledExactlyOnceWith('test', 'free')
+  expect(price.value).toBe('1.00')
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).value).toBe('Draft')
+  expect(client.getQueryState(['breakdown', 'test'])?.isInvalidated).toBe(true)
+  expect(client.getQueryState(['tabs', 'tab'])?.isInvalidated).toBe(true)
+  expect(screen.queryByText(/Recent edits/)).toBeNull()
+})
+
+it('undoes an earlier rename after reload without losing a later price edit', async () => {
+  const edited = editedDetail()
+  const priceEdit = edited.recentEdits![0]
+  mount({
+    ...edited,
+    dishes: [{ ...edited.dishes[0], name: 'Soup' }],
+    recentEdits: [
+      { ...priceEdit, name: 'Soup' },
+      { ...priceEdit, name: 'Soup', editId: 'rename', previousName: 'Food', previousUnitPriceCents: null },
+    ],
+  })
+  const user = await openItems()
+  const undo = vi.spyOn(api, 'undoDishEdit').mockResolvedValue(undefined)
+  expect(screen.queryByText(/Undo available/)).toBeNull()
+  await user.click(screen.getByText('Recent edits · 2'))
+  vi.mocked(api.getSession).mockResolvedValue(edited)
+  await user.click(screen.getByRole('button', { name: 'Undo edit to Food → Soup' }))
+  await screen.findByText('Recent edits · 1')
+  expect(undo).toHaveBeenCalledExactlyOnceWith('test', 'rename')
+  expect((screen.getByLabelText('Name for Food') as HTMLInputElement).value).toBe('Food')
+  expect((screen.getByLabelText('Price for Food') as HTMLInputElement).value).toBe('0.00')
+})
+
+it('refreshes a conflicting edit and blocks review until it knows the new amount', async () => {
+  mount(editedDetail())
+  const user = await openItems()
+  await user.click(screen.getByText('Recent edits · 1'))
+  vi.spyOn(api, 'undoDishEdit').mockRejectedValue(new ApiError(409, 'Stale edit'))
+  let finish!: (value: SessionDetail) => void
+  vi.mocked(api.getSession).mockReturnValue(new Promise(resolve => { finish = resolve }))
+  await user.click(screen.getByRole('button', { name: /Undo edit to Food/ }))
+  expect((screen.getByRole('button', { name: 'Review split' }) as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => finish({ ...detail, dishes: [{ ...detail.dishes[0], unitPriceCents: 275 }] }))
+  await screen.findByText(/This edit can no longer be undone/)
+  expect((screen.getByLabelText('Price for Food') as HTMLInputElement).value).toBe('2.75')
+  expect(screen.queryByText(/Recent edits ·/)).toBeNull()
 })
