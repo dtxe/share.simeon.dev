@@ -20,6 +20,9 @@ import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
 import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
 import { readTabContext } from '../lib/tabContext'
+import { BillAccessNote } from './tabs/AddBills'
+import { LoadingError } from './tabs/TabCommon'
+import { billFixHref, billRoster, plural } from './tabs/tabPresentation'
 
 const EMPTY_PEOPLE: Person[] = []
 const EMPTY_DISHES: Dish[] = []
@@ -61,7 +64,7 @@ function HomeTabShortcut({ blocked }: { blocked: boolean }) {
   return <Button variant="ghost" onClick={() => navigate('/history?newTab=home')}><Plus aria-hidden="true" size={16} />New Tab</Button>
 }
 
-export default function BillWorkspace({ guest }: { guest?: { token: string; tab: GuestTabDetail } }) {
+export default function BillWorkspace({ guest, newTabId }: { newTabId?: string; guest?: { token: string; tab: GuestTabDetail } }) {
   const editor = guest ? guestApi(guest.token) : api
   const { id: routeId } = useParams<{ id?: string }>()
   const [, navigate] = useLocation()
@@ -69,9 +72,15 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const context = readTabContext(useSearch())
-  const { data: contextTab, isFetching: refreshingTab, isRefetchError: tabRefreshFailed } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !guest && !!context.tabId && !!routeId })
-  const returnTab = guest?.tab ?? (contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null)
-  const ensure = useEnsureSession(routeId, editor.createSession)
+  const tabId = newTabId ?? context.tabId
+  const tabQuery = useQuery({
+    queryKey: ['tabs', tabId], queryFn: () => api.getTab(tabId!),
+    enabled: !guest && !!tabId && (!!newTabId || !!routeId),
+  })
+  const { data: contextTab, isFetching: refreshingTab, isRefetchError: tabRefreshFailed } = tabQuery
+  const returnTab = guest?.tab ?? (newTabId || contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null)
+  const { preview, labels: billLabels } = billRoster(returnTab, routeId)
+  const ensure = useEnsureSession(routeId, newTabId ? () => api.createTabBill(newTabId) : editor.createSession)
   const [writeCount, setWriteCount] = useState(0)
   const [billName, setBillName] = useState<string | null>(null)
   const [nameRevision, setNameRevision] = useState<string>()
@@ -82,7 +91,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     setWriteCount((count) => count + 1)
     try { return await operation() } finally { setWriteCount((count) => count - 1) }
   }
-  const draftKey = ['itemDraft', routeId ?? 'new']
+  const draftKey = newTabId ? ['itemDraft', 'new', newTabId] : ['itemDraft', routeId ?? 'new']
   const initialDraft = useRef(qc.getQueryData<ItemDraft>(draftKey) ?? EMPTY_ITEM_DRAFT).current
   const draftRef = useRef(initialDraft)
   const [receiptHasDraft, setReceiptHasDraft] = useState(!!(initialDraft.name || initialDraft.priceDollars))
@@ -90,11 +99,13 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     draftRef.current = draft
     qc.setQueryData(draftKey, { ...draft, focus: false })
   }
-  function openCreatedBill(id: string, focusItemEntry = false) {
+  function openCreatedBill(id: string, focus?: 'item' | 'people') {
     if (!routeId && mounted.current) {
-      qc.setQueryData(['itemDraft', id], { ...draftRef.current, focus: focusItemEntry || !!(draftRef.current.name || draftRef.current.priceDollars) })
-      qc.setQueryData(['itemDraft', 'new'], EMPTY_ITEM_DRAFT)
-      navigate(`/bill/${id}`, { replace: true })
+      qc.setQueryData(['itemDraft', id], { ...draftRef.current, focus: focus === 'item' || !!(draftRef.current.name || draftRef.current.priceDollars) })
+      qc.setQueryData(draftKey, EMPTY_ITEM_DRAFT)
+      const destination = focus === 'people' && returnTab ? billFixHref(id, returnTab.id, 'people')
+        : newTabId ? `/bill/${id}?tab=${encodeURIComponent(newTabId)}` : `/bill/${id}`
+      navigate(destination, { replace: true })
     }
   }
 
@@ -195,8 +206,9 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     if (initialized.current) return
     if (routeId && !data) return
     initialized.current = true
+    if (initialDraft.focus) qc.setQueryData(draftKey, { ...draftRef.current, focus: false })
     prevComplete.current = complete
-    const firstIncomplete = (initialDraft.name || initialDraft.priceDollars) || (dishes.length > 0 && people.length === 0)
+    const firstIncomplete = (initialDraft.focus || initialDraft.name || initialDraft.priceDollars) || (dishes.length > 0 && people.length === 0)
       ? 'receipt'
       : SECTION_ORDER.find((id) => !complete[id]) ?? 'assign'
     const focus = context.focus === 'assign' && !complete.people ? 'people' : context.focus
@@ -282,7 +294,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     await editor.addDish(id, dish)
     recordDraft(EMPTY_ITEM_DRAFT)
     await invalidate(id)
-    openCreatedBill(id, true)
+    openCreatedBill(id, 'item')
   })
   const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>, revision?: string) => write(async () => {
     const result = await editor.updateDish(dishId, patch, revision).catch(async error => {
@@ -294,6 +306,14 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
       if (qc.getQueryState(['session', routeId])?.status === 'error') throw new Error('Could not refresh item')
       if (result?.editId) undo.editSaved(result.editId)
     }
+  })
+
+  const editTabPeople = useMutation({
+    mutationFn: ensure,
+    onSuccess: id => {
+      void invalidate(id)
+      openCreatedBill(id, 'people')
+    },
   })
 
   const addPeopleMany = (names: string[]): Promise<string[]> => write(async () => {
@@ -394,6 +414,9 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     navigate(`/bill/${routeId}/settle`)
   }
 
+  if (newTabId && !contextTab) {
+    return <LoadingError error={tabQuery.error} retry={() => void tabQuery.refetch()} />
+  }
   if (guest && error) return <main className="mx-auto max-w-md space-y-4 p-6">
     <p role="alert">{error instanceof ApiError && error.status === 404 ? 'This bill is no longer available through this link.' : 'Could not load this bill.'}</p>
     <Button onClick={() => navigate('/')}>Back to Tab</Button>
@@ -401,7 +424,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   if (isAuthError(error)) return <NotAuthorized />
 
   const assignedCount = dishes.length - unassigned.length
-  const saving = review.isPending || writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
+  const saving = editTabPeople.isPending || review.isPending || writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
   const canAssign = complete.receipt && complete.people
   const actionBlocked = refreshFailed || billName !== null || receiptBusy || receiptHasDraft || totalHasDraft || saving
   const actionStatus = isLoading ? 'Loading…'
@@ -426,8 +449,8 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         </section>
       )}
       {billName === null ? <div className="flex items-center justify-between gap-2">
-        <h1 className="min-w-0 break-words text-base font-semibold">{session?.title || session?.restaurantName || (guest ? 'New bill' : 'The bill')}</h1>
-        {!guest && !routeId && <HomeTabShortcut blocked={actionBlocked} />}
+        <h1 className="min-w-0 break-words text-base font-semibold">{session?.title || session?.restaurantName || (guest || newTabId ? 'New bill' : 'The bill')}</h1>
+        {!returnTab && !routeId && <HomeTabShortcut blocked={actionBlocked} />}
         {guest && session && <Button size="sm" variant="ghost" disabled={saving || receiptBusy} onClick={() => { setNameError(''); setNameRevision(session.billRevision); setBillName(session.title ?? session.restaurantName ?? '') }}>Rename</Button>}
       </div> : <form className="space-y-2" onSubmit={event => { event.preventDefault(); void renameBill() }}>
         <label className="text-sm">Bill name<input autoFocus className="mt-1 min-h-11 w-full rounded-lg border border-border bg-surface px-3" value={billName} onChange={event => setBillName(event.target.value)} disabled={saving} maxLength={120} /></label>
@@ -436,6 +459,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         <div className="flex gap-2"><Button variant="secondary" disabled={saving} onClick={() => setBillName(null)}>Cancel</Button><Button type="submit" disabled={saving || !billName.trim()}>Save name</Button></div>
       </form>}
 
+      {newTabId && contextTab && <BillAccessNote tab={contextTab} />}
       {guest && !routeId && <p className="text-sm text-foreground-muted">New bills are saved to this Tab. Anyone with a Tab link can see the receipt photo.</p>}
       {session?.currencyReview && <p className="text-sm text-warning">This receipt uses another currency. Enter all items and the final charge manually in USD.</p>}
       {session?.receiptKind === 'pdf_preview' && <Badge>PDF · first page only</Badge>}
@@ -452,7 +476,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
           </div>
         </section>}
       {(evenly.isError || review.isError || upsertPortion.isError) && <p role="alert" className="text-sm text-danger">That change wasn’t saved. Review the latest bill and try again.</p>}
-      <fieldset ref={fields} disabled={receiptBusy || undo.pending || billName !== null || (!!guest && isLoading)} className="flex min-w-0 flex-col gap-4">
+      <fieldset ref={fields} disabled={(!!newTabId && tabRefreshFailed) || receiptBusy || editTabPeople.isPending || undo.pending || billName !== null || (!!guest && isLoading)} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
@@ -495,10 +519,12 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         title="Who's in"
         open={open.people}
         onToggle={() => toggleSection('people')}
-        complete={complete.people}
-        summary={people.length > 0 ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
+        complete={complete.people || preview.length > 0}
+        summary={preview.length ? `${plural(preview.length, 'person', 'people')} from Tab` : people.length ? plural(people.length, 'person', 'people') : undefined}
       >
-        <PeopleSection billRevision={session?.billRevision} people={people} portions={portions} onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
+        <PeopleSection billRevision={session?.billRevision} people={people} portions={portions} tabLabels={billLabels}
+          preview={preview.length ? { people: preview, busy: saving, error: editTabPeople.error, edit: () => editTabPeople.mutate() } : undefined}
+          onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
       </Section>
 
       <Section
@@ -531,7 +557,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
           {/* All assignments share one bill revision, including changes for different people. */}
           <fieldset disabled={saving || refreshFailed} className="min-w-0 disabled:opacity-60">
             <AssignSection
-              people={people}
+              people={billLabels.size ? people.map(p => ({ ...p, name: billLabels.get(p.id) ?? p.name })) : people}
               dishes={dishes}
               portions={portions}
               totalForPreview={session?.totalPaidCents ?? session?.subtotalCents ?? 0}
@@ -547,7 +573,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         {refreshFailed ? (
           <div role="alert" className="flex items-center justify-between gap-2 text-xs text-danger">
             Could not refresh the bill.
-            <Button variant="secondary" disabled={saving} onClick={() => routeId && void invalidate(routeId)}>Retry</Button>
+            <Button variant="secondary" disabled={saving} onClick={() => newTabId ? void tabQuery.refetch() : routeId && void invalidate(routeId)}>Retry</Button>
           </div>
         ) : (
           <>

@@ -50,17 +50,21 @@ export function AddBills({ tab, onClose }: Props) {
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-52">
     <AppHeader />
     <h1 ref={heading} tabIndex={-1} className="break-words text-lg font-semibold">Add bills to {tab.title}</h1>
+    {!full && <>
+      <BillAccessNote tab={tab} />
+      <Button variant={available.length ? 'secondary' : 'primary'} disabled={add.isPending || additions.length > 0}
+        onClick={() => navigate(`/tab/${tab.id}/new`)}>Start a bill</Button>
+    </>}
     {bills.isLoading && <p role="status">Loading bills…</p>}
     {bills.isError && <div role="alert">Could not load bills. <Button variant="secondary" onClick={() => void bills.refetch()}>Retry</Button></div>}
     {full ? <p>This Tab already has the maximum of {TAB_BILL_LIMIT} bills.</p> : available.length ? <>
-      <BillAccessNote tab={tab} />
+      <h2 className="font-medium">Or choose saved bills</h2>
       <BillPicker bills={available} selected={additions} onChange={setSelected} existingCount={existing.length}
         busy={add.isPending} onCancel={() => onClose(0)} onContinue={() => add.mutate(additions)}
         error={add.isError ? add.error instanceof ApiError && add.error.status === 409
           ? 'This Tab changed. Review the selection before adding bills again.' : errorText(add.error) : undefined} />
     </> : bills.data && <>
       <p>{bills.data.length ? 'All your bills are already in this Tab.' : 'No saved bills yet.'}</p>
-      <Button onClick={() => navigate('/')}>Start a bill</Button>
     </>}
     {(full || !available.length) && <Button variant="secondary" onClick={() => onClose(0)}>Back to Tab</Button>}
   </main>

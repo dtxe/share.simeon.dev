@@ -293,6 +293,7 @@ export const api = {
   revokeTabEditLink: (id: string) => request<void>(`/tabs/${enc(id)}/edit-link`, { method: 'DELETE' }),
   getTabs: () => request<TabListItem[]>('/me/tabs'),
   getTab: (id: string) => request<TabDetail>(`/tabs/${enc(id)}`),
+  createTabBill: (id: string) => request<{ id: string }>(`/tabs/${enc(id)}/sessions`, { method: 'POST' }),
   createTab: (title: string, billIds: string[]) => request<TabDetail>('/tabs', { method: 'POST', body: JSON.stringify({ title, billIds }) }),
   updateTab: (id: string, patch: TabPaymentChange | { revision: string; title?: string; notes?: string; billIds?: string[] }) => request<TabDetail>(`/tabs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   saveTabPeople: (id: string, revision: string, people: TabGroup[]) => request<TabDetail>(`/tabs/${enc(id)}/people`, { method: 'PUT', body: JSON.stringify({ revision, people }) }),

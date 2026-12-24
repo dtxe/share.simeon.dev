@@ -1,4 +1,4 @@
-import type { TabBill } from '../../lib/api'
+import type { TabBill, TabDetail } from '../../lib/api'
 import { formatCents } from '../../lib/split.ts'
 
 export type DisplayBill = Omit<TabBill, 'id' | 'payerId'> & { id?: string; key?: string }
@@ -98,4 +98,35 @@ export function billFixHref(billId: string, tabId: string, section: BillIssue['s
 export function sameNameCandidates(name: string, people: { id: string; name: string }[]) {
   const key = (value: string) => value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
   return people.filter(person => key(person.name) === key(name))
+}
+
+export function personOptions(tab: Pick<TabDetail, 'people' | 'bills'>) {
+  const names = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const { name } of tab.people) {
+    if (names.has(name)) duplicates.add(name)
+    names.add(name)
+  }
+  return tab.people.map(({ id, name, contributions }, index) => {
+    const bill = tab.bills.find(item => item.id === contributions[0]?.billId)
+    const label = duplicates.has(name) ? [name, bill?.title, '#' + (index + 1)].filter(Boolean).join(' · ') : name
+    return { id, name, label, active: contributions.length > 0 }
+  })
+}
+
+// Keep the editable bill name intact. Only the presentation uses the Tab's
+// distinguishing label, and only for people explicitly mapped on this bill.
+export function billRoster(tab: Pick<TabDetail, 'people' | 'bills' | 'billPeople'> | null | undefined, billId?: string) {
+  const options = tab ? personOptions(tab) : []
+  const preview = billId ? [] : options.filter(person => person.active)
+  const labels = new Map<string, string>()
+  if (tab && billId) {
+    const byId = new Map(options.map(p => [p.id, p]))
+    for (const person of tab.billPeople) {
+      if (person.billId !== billId || !person.tabPersonId) continue
+      const match = byId.get(person.tabPersonId)
+      if (match) labels.set(person.id, person.name === match.name ? match.label : `${person.name} · ${match.label}`)
+    }
+  }
+  return { preview, labels }
 }

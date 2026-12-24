@@ -6,6 +6,8 @@ import { Button } from '../components/ui/Button'
 
 export function PeopleSection({
   billRevision,
+  preview,
+  tabLabels,
   people,
   portions,
   onAddMany,
@@ -13,13 +15,20 @@ export function PeopleSection({
   onDelete,
 }: {
   billRevision?: string
+  preview?: {
+    people: { id: string; label: string }[]
+    busy: boolean
+    error: Error | null
+    edit: () => void
+  }
+  tabLabels?: Map<string, string>
   people: Person[]
   portions: Portion[]
   onAddMany: (names: string[]) => Promise<string[]>
   onRename: (personId: string, name: string, revision?: string) => Promise<void>
   onDelete: (personId: string, revision?: string) => Promise<void>
 }) {
-  const [bulkOpen, setBulkOpen] = useState(people.length === 0)
+  const [bulkOpen, setBulkOpen] = useState<boolean | null>(null)
   const [bulkText, setBulkText] = useState('')
   const [bulkError, setBulkError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -46,8 +55,15 @@ export function PeopleSection({
     if (names.length === 0) return
     setPending(true)
     setBulkError(null)
-    const failed = await onAddMany(names)
-    setPending(false)
+    let failed: string[]
+    try {
+      failed = await onAddMany(names)
+    } catch (error) {
+      setBulkError(error instanceof Error ? error.message : 'Could not add people. Try again.')
+      return
+    } finally {
+      setPending(false)
+    }
     if (failed.length > 0) {
       setBulkText(failed.join('\n'))
       setBulkError(`Couldn't add: ${failed.join(', ')}`)
@@ -63,13 +79,22 @@ export function PeopleSection({
 
   return (
     <div className="flex flex-col gap-3">
+      {preview && <>
+        <p className="text-sm text-foreground-muted">These people from the Tab will be included in this bill.</p>
+        <ul className="divide-y divide-border">
+          {preview.people.map(person => <li className="break-words py-2" key={person.id}>{person.label}</li>)}
+        </ul>
+        {!bulkOpen && <Button variant="secondary" disabled={preview.busy} onClick={preview.edit}>Save bill and edit people</Button>}
+        {preview.error && <p role="alert" className="text-sm text-danger">{preview.error.message}</p>}
+      </>}
+      {!!tabLabels?.size && <p className="text-sm text-foreground-muted">Renaming keeps the same Tab person. To replace someone, remove them and add a new person.</p>}
       {failedRemoval && <p role="alert" className="text-sm text-danger">Could not remove that person. Check the current bill and try again.</p>}
       {people.length > 0 && (
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
           {people.map((p) => (
             <li key={p.id} className="flex items-center gap-3 p-3">
               <Avatar name={p.name} sortOrder={p.sortOrder} size={36} />
-              <PersonName person={p} billRevision={billRevision} onRename={onRename} />
+              <PersonName person={p} tabLabel={tabLabels?.get(p.id)} billRevision={billRevision} onRename={onRename} />
               {confirmDelete?.id === p.id ? (
                 <div className="flex items-center gap-2 text-xs">
                   <span className="text-danger">Remove?</span>
@@ -83,7 +108,7 @@ export function PeopleSection({
               ) : (
                 <button
                   type="button"
-                  aria-label={`Remove ${p.name}`}
+                  aria-label={`Remove ${tabLabels?.get(p.id) ?? p.name}`}
                   className="text-foreground-subtle"
                   onClick={() => {
                     if (personHasPortions(p.id)) setConfirmDelete({ id: p.id, revision: billRevision })
@@ -98,11 +123,11 @@ export function PeopleSection({
         </ul>
       )}
 
-      {bulkOpen ? (
+      {(bulkOpen ?? (people.length === 0 && !preview)) ? (
         <div className="flex flex-col gap-2">
           <textarea
             value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
+            onChange={(e) => { setBulkOpen(true); setBulkText(e.target.value) }}
             placeholder="One name per line"
             rows={4}
             className="rounded-lg border border-border bg-surface px-3 py-2"
@@ -112,7 +137,7 @@ export function PeopleSection({
             <Button size="sm" disabled={pending} onClick={() => void submitBulk()}>
               {pending ? 'Adding…' : 'Add everyone'}
             </Button>
-            {people.length > 0 && (
+            {(people.length > 0 || !!preview) && (
               <Button size="sm" variant="secondary" onClick={() => setBulkOpen(false)}>
                 Cancel
               </Button>
@@ -128,7 +153,8 @@ export function PeopleSection({
   )
 }
 
-function PersonName({ person, billRevision, onRename }: {
+function PersonName({ person, tabLabel, billRevision, onRename }: {
+  tabLabel?: string
   person: Person
   billRevision?: string
   onRename: (id: string, name: string, revision?: string) => Promise<void>
@@ -155,10 +181,11 @@ function PersonName({ person, billRevision, onRename }: {
     }
   }
   return <div className="min-w-0 flex-1">
-    <input aria-label={`Name for ${person.name}`} value={draft?.value ?? person.name} readOnly={busy}
+    <input aria-label={`Name for ${tabLabel ?? person.name}`} value={draft?.value ?? person.name} readOnly={busy}
       onChange={event => setDraft({ value: event.target.value, revision: draft ? draft.revision : billRevision })}
       onBlur={() => { if (draft && !failed) void save(draft.revision) }}
       className="w-full border-none bg-transparent focus:outline-none" />
+    {tabLabel && tabLabel !== person.name && <p className="break-words text-xs text-foreground-muted">Tab · {tabLabel}</p>}
     {failed && <div className="text-xs">
       <p role="alert">Couldn’t save. Current name is {person.name}.</p>
       <Button variant="ghost" disabled={busy} onClick={() => void save(billRevision)}>Retry</Button>

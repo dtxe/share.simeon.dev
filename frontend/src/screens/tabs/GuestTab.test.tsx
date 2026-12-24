@@ -63,7 +63,9 @@ it('creates bills lazily, edits an existing bill and stays inside the guest link
   const fetch = vi.spyOn(window, 'fetch').mockImplementation(async (url, init) => {
     const path = String(url)
     paths.push(path)
-    if (path === prefix) return Response.json({ ...tab, bills })
+    if (path === prefix) return Response.json({ ...tab, bills, people: [
+      { id: 'sam', name: 'Sam', contributions: [{ billId: 'prior', owedCents: 0 }] },
+    ] })
     if (path === prefix + '/sessions') {
       bills.push({ ...bill })
       return Response.json({ id: bill.id })
@@ -73,7 +75,7 @@ it('creates bills lazily, edits an existing bill and stays inside the guest link
         bills[0].title = JSON.parse(String(init.body)).title
         return new Response(null, { status: 204 })
       }
-      return Response.json({ session: bills[0], people: [], dishes: [], portions: [] })
+      return Response.json({ session: bills[0], people: [{ id: 'copy', name: 'Sam', sortOrder: 0 }], dishes: [{ id: 'tea', name: 'Tea', unitPriceCents: 320 }], portions: [] })
     }
     if (path.endsWith('/dishes')) return Response.json({ id: 'tea' })
     throw new Error('Unexpected path')
@@ -82,12 +84,17 @@ it('creates bills lazily, edits an existing bill and stays inside the guest link
   const location = memoryLocation({ path: '/edit/te_invite', record: true })
   render(<Router hook={location.hook}><App /></Router>)
   await user.click(await screen.findByRole('button', { name: 'Add receipt' }))
+  await user.click(await screen.findByRole('button', { name: /Who's in.*1 person from Tab/ }))
+  expect(screen.getByText('Sam')).toBeTruthy()
   expect(paths).toEqual([prefix])
   await user.type(screen.getByLabelText('Item name'), 'Tea')
   await user.type(screen.getByLabelText('Price ($)'), '3.20')
   await user.click(screen.getByRole('button', { name: 'Add item' }))
   await screen.findByRole('heading', { name: 'Lunch' })
   expect(location.history.at(-1)).toBe('/edit/te_invite/bill/one')
+  expect(await screen.findByRole('button', { name: /Receipt & items/ })).toHaveProperty('ariaExpanded', 'true')
+  await user.click(await screen.findByRole('button', { name: /Who's in.*1 person/ }))
+  expect(await screen.findByLabelText('Name for Sam')).toHaveProperty('value', 'Sam')
   await user.click(screen.getByRole('button', { name: 'Back to Tab' }))
   await user.click(await screen.findByRole('link', { name: /Lunch/ }))
   const rename = await screen.findByRole('button', { name: 'Rename' })
@@ -149,4 +156,22 @@ it('does not offer editing when a guest link is revoked', async () => {
   render(<Router hook={hook}><App /></Router>)
   expect(await screen.findByText('This edit link is no longer available')).toBeTruthy()
   expect(screen.queryByText('Add item')).toBeNull()
+})
+
+it('keeps the two Tab identities distinct when removing people or assigning shares', async () => {
+  const people = ['a', 'b'].map(id => ({ id, name: 'Sam', contributions: [{ billId: bill.id }] }))
+  const billPeople = people.map(p => ({ id: 'copy-' + p.id, name: p.name, tabPersonId: p.id, billId: bill.id }))
+  vi.spyOn(window, 'fetch').mockImplementation(async url => String(url) === prefix
+    ? Response.json({ ...tab, bills: [bill], people, billPeople })
+    : Response.json({ session: bill, people: billPeople.map((p, sortOrder) => ({ ...p, sortOrder })),
+      dishes: [{ id: 'tea', name: 'Tea', unitPriceCents: 320 }], portions: [] }))
+  const { hook } = memoryLocation({ path: '/edit/te_invite/bill/one' })
+  render(<Router hook={hook}><App /></Router>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /Who's in.*2 people/ }))
+  expect(screen.getByLabelText('Name for Sam · Lunch · #1')).toHaveProperty('value', 'Sam')
+  expect(screen.getByRole('button', { name: 'Remove Sam · Lunch · #2' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: /Divvy up/ }))
+  await user.click(screen.getByRole('button', { name: /^Tea/ }))
+  expect(screen.getByRole('button', { name: "Increase Sam · Lunch · #2's shares of Tea" })).toBeTruthy()
 })

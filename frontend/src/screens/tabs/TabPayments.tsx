@@ -10,7 +10,7 @@ import { ApiError, type TabDetail, type TabPaymentChange } from '../../lib/api'
 import { parseTotalCents } from '../../lib/parseTotal'
 import { formatCents } from '../../lib/split'
 import { BalanceList, BillStatus, PaymentHistory } from './TabCommon'
-import { billIssues, plural } from './tabPresentation'
+import { billIssues, personOptions, plural } from './tabPresentation'
 import { card, errorText, field } from './tabStyles'
 
 // A Tab can include 50 bills of up to $5 million each.
@@ -18,20 +18,6 @@ const maxPaymentCents = 50 * 500_000_000
 
 type PaymentWrite = UseMutationResult<TabDetail, Error, TabPaymentChange>
 type Props = { tab: TabDetail; write: PaymentWrite }
-
-function personOptions(tab: TabDetail) {
-  const names = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const { name } of tab.people) {
-    if (names.has(name)) duplicates.add(name)
-    names.add(name)
-  }
-  return tab.people.map(({ id, name, contributions }, index) => {
-    const bill = tab.bills.find(item => item.id === contributions[0]?.billId)
-    const label = duplicates.has(name) ? [name, bill?.title, '#' + (index + 1)].filter(Boolean).join(' · ') : name
-    return { id, label }
-  })
-}
 
 export function TabPayments({ tab, write }: Props) {
   const missing = tab.bills.filter(bill => !bill.payerId).length

@@ -16,6 +16,7 @@ export default function App() {
       <Route path="/">{() => <BillWorkspace key="new" />}</Route>
       <Route path="/bill/:id">{(p) => <BillWorkspace key={p.id} />}</Route>
       <Route path="/bill/:id/settle" component={SettleScreen} />
+      <Route path="/tab/:tabId/new">{p => <BillWorkspace key={p.tabId} newTabId={p.tabId} />}</Route>
       <Route path="/tab/:id/people" component={TabPeopleScreen} />
       <Route path="/tab/:id" component={TabScreen} />
       <Route path="/t/:token" component={PublicTabScreen} />
