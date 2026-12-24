@@ -72,8 +72,35 @@ func TestRestoreDishAPI(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	request(owner, "DELETE", "/dishes/"+dish.ID, "", 200)
 	path := "/sessions/" + bill.ID
+	t.Run("undo edit", func(t *testing.T) {
+		var result struct{ EditID string }
+		patch := func(price string) string {
+			raw := request(owner, "PATCH", "/dishes/"+dish.ID, `{"unitPriceCents":`+price+`}`, 200)
+			if err := json.Unmarshal([]byte(raw), &result); err != nil || result.EditID == "" {
+				t.Fatalf("patch: %s", raw)
+			}
+			return `{"editId":"` + result.EditID + `"}`
+		}
+		first := patch("200")
+		second := patch("300")
+		for _, body := range []string{request("", "GET", "/view/"+*link.Token, "", 200), request(owner, "GET", "/me/bills", "", 200)} {
+			if strings.Contains(body, "recentEdits") || strings.Contains(body, result.EditID) {
+				t.Fatalf("exposed history: %s", body)
+			}
+		}
+		endpoint := path + "/dishes/undo-edit"
+		request(owner, "POST", endpoint, "{}", 400)
+		request(other, "POST", endpoint, second, 404)
+		request(owner, "POST", endpoint, first, 409)
+		request(owner, "POST", endpoint, second, 204)
+		request(owner, "POST", endpoint, second, 404)
+		request(owner, "POST", endpoint, first, 204)
+		if got := request(owner, "GET", path, "", 200); !strings.Contains(got, `"recentEdits":[]`) || !strings.Contains(got, `"subtotalCents":150`) {
+			t.Fatalf("undo: %s", got)
+		}
+	})
+	request(owner, "DELETE", "/dishes/"+dish.ID, "", 200)
 	var detail struct{ RecentlyRemoved []store.RemovedDish }
 	if err := json.Unmarshal([]byte(request(owner, "GET", path, "", 200)), &detail); err != nil || len(detail.RecentlyRemoved) != 1 {
 		t.Fatalf("detail=%+v err=%v", detail, err)

@@ -139,6 +139,11 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		storeErrToStatus(w, err)
 		return
 	}
+	edits, err := s.Store.RecentDishEdits(r.Context(), id, userID)
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
 	summary := sessionSummary(*sess)
 	if sess.ShareToken != nil {
 		url := s.Cfg.PublicBaseURL + "/s/" + *sess.ShareToken
@@ -150,6 +155,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		"dishes":          dishes,
 		"portions":        portions,
 		"recentlyRemoved": removed,
+		"recentEdits":     edits,
 	})
 }
 
@@ -434,11 +440,39 @@ func (s *Server) handleUpdateDish(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "dish name must be 1-100 characters")
 		return
 	}
-	if err := s.Store.UpdateDish(r.Context(), chi.URLParam(r, "dishId"), userID, body.Name, body.UnitPriceCents); err != nil {
+	editID, err := s.Store.UpdateDish(r.Context(), chi.URLParam(r, "dishId"), userID, body.Name, body.UnitPriceCents)
+	if err != nil {
 		storeErrToStatus(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	writeJSON(w, http.StatusOK, map[string]string{"editId": editID})
+}
+
+func (s *Server) handleUndoDishEdit(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		EditID uuid.UUID `json:"editId"`
+	}
+	billID, err := uuid.Parse(chi.URLParam(r, "id"))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&body) != nil || body.EditID == uuid.Nil || dec.Decode(new(any)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid undo request")
+		return
+	}
+	err = s.Store.UndoDishEdit(r.Context(), billID.String(), userID, body.EditID.String())
+	if errors.Is(err, store.ErrEditConflict) {
+		writeJSONError(w, http.StatusConflict, "This edit can no longer be undone.")
+		return
+	}
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type upsertPortionBody struct {

@@ -17,12 +17,17 @@ type fakeCleanupStore struct {
 	claimErr       error
 	emailSweep     bool
 	dishSweep      bool
+	editSweep      bool
 }
 
 func (f *fakeCleanupStore) DeleteExpiredSessions(context.Context) (int64, error) { return 0, nil }
 func (f *fakeCleanupStore) DeleteExpiredOTPCodes(context.Context) (int64, error) { return 0, nil }
 func (f *fakeCleanupStore) DeleteExpiredWebauthnCeremonies(context.Context) (int64, error) {
 	return 0, nil
+}
+func (f *fakeCleanupStore) CleanupDishEdits(context.Context) error {
+	f.editSweep = true
+	return nil
 }
 func (f *fakeCleanupStore) CleanupDeletedDishes(context.Context) error {
 	f.dishSweep = true
@@ -40,7 +45,7 @@ func (f *fakeCleanupStore) ClaimReceiptDeletions(_ context.Context, limit int) (
 func TestSweepIncludesEmailRetentionWithoutFeatureConfiguration(t *testing.T) {
 	s := &fakeCleanupStore{}
 	sweep(context.Background(), s, &fakeReceiptStorage{})
-	if !s.dishSweep {
+	if !s.dishSweep || !s.editSweep {
 		t.Fatal("missing deleted item cleanup")
 	}
 	if !s.emailSweep {

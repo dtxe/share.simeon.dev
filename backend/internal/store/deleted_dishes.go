@@ -86,6 +86,15 @@ func (s *Store) RestoreDish(ctx context.Context, billID, owner, deletionID strin
 		if err != nil {
 			return err
 		}
+		// Restore the edit chain without extending its deadlines. Fresh IDs
+		// prevent a stale Undo request from targeting the replacement.
+		if _, err = tx.Exec(ctx, `
+			UPDATE dish_edits e SET dish_id=$3,id=gen_random_uuid()
+			FROM deleted_dishes r WHERE r.id=$1 AND r.session_id=$2
+			AND e.session_id=r.session_id AND e.dish_id=r.dish_id
+		`, deletionID, billID, dishID); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `
 			WITH saved AS (
 				DELETE FROM deleted_dishes WHERE id=$1 AND session_id=$2 RETURNING portions

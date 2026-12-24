@@ -64,7 +64,7 @@ func TestDishChangesRecalculateSubtotal(t *testing.T) {
 		t.Fatal(err)
 	}
 	price := int64(325)
-	if err := st.UpdateDish(ctx, dishes[0].ID, owner, nil, &price); err != nil {
+	if _, err := st.UpdateDish(ctx, dishes[0].ID, owner, nil, &price); err != nil {
 		t.Fatal(err)
 	}
 	check(275)

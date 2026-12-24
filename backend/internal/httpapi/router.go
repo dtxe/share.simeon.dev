@@ -107,6 +107,7 @@ func NewRouter(s *Server) http.Handler {
 		api.Patch("/people/{personId}", s.handleRenamePerson)
 		api.Delete("/people/{personId}", s.handleDeletePerson)
 
+		api.Post("/sessions/{id}/dishes/undo-edit", s.handleUndoDishEdit)
 		api.Post("/sessions/{id}/dishes/restore", s.handleRestoreDish)
 		api.Post("/sessions/{id}/dishes/bulk", s.handleReplaceDishes)
 		api.Post("/sessions/{id}/dishes", s.handleAddDish)

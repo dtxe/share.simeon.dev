@@ -416,6 +416,9 @@ func (s *Store) withBillLock(ctx context.Context, owner, lookup, id string, fn f
 
 // A new item list supersedes both active and recently removed dishes.
 func clearBillItems(ctx context.Context, tx pgx.Tx, billID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM dish_edits WHERE session_id=$1`, billID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM deleted_dishes WHERE session_id=$1`, billID); err != nil {
 		return err
 	}
@@ -537,22 +540,6 @@ func (s *Store) UpsertPortion(ctx context.Context, dishID, personID, ownerUserID
 			return ErrNotFound
 		}
 		return err
-	})
-}
-
-func (s *Store) UpdateDish(ctx context.Context, dishID, ownerUserID string, name *string, unitPriceCents *int64) error {
-	return s.withBillLock(ctx, ownerUserID, billForDish, dishID, func(tx pgx.Tx, billID string) error {
-		tag, err := tx.Exec(ctx, `
-			UPDATE dishes SET name=COALESCE($3,name),unit_price_cents=COALESCE($4,unit_price_cents)
-			WHERE id=$1 AND session_id=$2
-		`, dishID, billID, name, unitPriceCents)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return recalculateSubtotal(ctx, tx, billID)
 	})
 }
 
