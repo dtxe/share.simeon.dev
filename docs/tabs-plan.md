@@ -18,7 +18,7 @@ Match people is a non-drag-only form: bill people are grouped under canonical Ta
 
 The receipt-style Tab summary shows bill count, known total paid, allocated amount, pending mapping amount and any allocation gap. People expand into per-bill contribution lines, using the backend's rounded values, not frontend dish calculations. Source bill links are owner-only. Offer title/notes editing, membership editing, people editing and sharing. Public notes are explicitly labelled. Every shared Tab page says that amounts and membership update when the owner edits the Tab or its bills.
 
-Read-only pages show Tab title and notes, names, shares, balances, bill labels, payers and contributions, completeness warnings and receipt photos. Payment history, source bill notes, links, internal IDs, individual bill tokens and dish records stay private. Public access does not provision identity.
+Read-only pages show Tab title and notes, names, shares, balances, payment history, bill labels, payers and contributions, completeness warnings and receipt photos. Source bill notes, links, internal IDs, individual bill tokens and dish records stay private. Public access does not provision identity.
 
 Owners can also enable an independent guest edit link. See `docs/design_decisions.md` for permissions and the effect of edits on shared source bills.
 
@@ -84,9 +84,11 @@ Under `/api/tab-edit/:token`, GET reads the Tab, PATCH updates its title and not
 
 ### Public routes
 
-`GET /api/tab-view/:token` -> `PublicTabView = {title, notes, bills: PublicTabBill[], people: PublicTabPerson[], totals: TabTotals}`. No identity middleware; invalid-token throttling mirrors bill shares; no-store caching on private/live share responses.
+`GET /api/tab-view/:token` -> `PublicTabView = {title, notes, bills: PublicTabBill[], people: PublicTabPerson[], paymentHistory: SharedTabPayment[], totals: TabTotals}`. No identity middleware; invalid-token throttling mirrors bill shares; no-store caching on private/live share responses.
 
 `GET /api/tab-view/:token/receipts/:receiptKey` serves the current JPEG for that link. Removal, photo replacement and link rotation invalidate old photo URLs.
+
+Both view and edit links return `paymentHistory` newest first, even for an empty Tab. Each `SharedTabPayment` contains `{fromName, toName, amountCents, createdAt}`. Only the owner can set payers, record payments or remove them.
 
 `PublicTabBill = {key: string, receiptKey: string|null, payerName: string|null, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
 

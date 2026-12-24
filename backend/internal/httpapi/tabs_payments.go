@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,42 @@ type tabPayment struct {
 	tabPaymentInput
 	ID      string    `json:"id"`
 	Created time.Time `json:"createdAt"`
+}
+
+type sharedTabPayment struct {
+	FromName string    `json:"fromName"`
+	ToName   string    `json:"toName"`
+	Amount   int64     `json:"amountCents"`
+	Created  time.Time `json:"createdAt"`
+}
+
+// Number duplicate names before filtering the public roster. Payments can
+// outlive the bills a person appeared on, so history needs the full roster.
+func (d *tabDetail) sharedNames() map[string]string {
+	counts := make(map[string]int)
+	for _, p := range d.People {
+		counts[p.Name]++
+	}
+	names := make(map[string]string)
+	for i, p := range d.People {
+		names[p.ID] = p.Name
+		if counts[p.Name] > 1 {
+			names[p.ID] = fmt.Sprintf("%s · #%d", p.Name, i+1)
+		}
+	}
+	return names
+}
+
+// Neither link needs payment or participant IDs in the history.
+func (d *tabDetail) sharedPayments(names map[string]string) []sharedTabPayment {
+	history := make([]sharedTabPayment, len(d.Payments))
+	for i, p := range d.Payments {
+		history[i] = sharedTabPayment{
+			FromName: names[p.FromID], ToName: names[p.ToID],
+			Amount: p.Amount, Created: p.Created,
+		}
+	}
+	return history
 }
 
 var errTabPersonInUse = errors.New("person still has payments or bills paid")

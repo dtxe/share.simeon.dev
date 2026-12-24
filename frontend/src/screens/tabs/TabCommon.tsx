@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { Link } from 'wouter'
-import { ArrowRight, ChevronDown, ListChecks } from 'lucide-react'
+import { ArrowRight, ChevronDown, ListChecks, Trash2 } from 'lucide-react'
 import { ReceiptImage } from '../../components/ReceiptImage'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
-import type { TabTotals } from '../../lib/api'
+import type { SharedTabPayment, TabTotals } from '../../lib/api'
 import { card, errorText } from './tabStyles'
 import { formatCents } from '../../lib/split'
 import { billFixHref, billIssues, billTotalNote, knownPersonAmount, plural, type DisplayBill } from './tabPresentation'
@@ -109,4 +109,32 @@ export function BalanceList({ people }: { people: { name: string; balanceCents?:
         : <span className="shrink-0 text-foreground-muted">Settled</span>}
     </div>)}
   </div>
+}
+
+export function PaymentHistory({ payments = [], saving, onRemove }: {
+  payments: (SharedTabPayment & { id?: string })[]
+  saving?: boolean
+  onRemove?: (id: string) => void
+}) {
+  if (!payments.length) return null
+  return <details className={`group text-sm ${onRemove ? 'border-t border-dashed border-border' : card}`}>
+    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+      <span>Payment history <Badge>{payments.length}</Badge></span>
+      <ChevronDown size={16} aria-hidden="true" className="group-open:rotate-180" />
+    </summary>
+    {payments.map(({ id, fromName, toName, amountCents, createdAt }, index) => {
+      const description = `${fromName} paid ${toName}`
+      const amount = formatCents(amountCents)
+      return <div key={id ?? index} className="flex items-center gap-2 border-t border-border py-2">
+        <div className="min-w-0 flex-1 break-words">{description}
+          <time className="block text-xs text-foreground-muted" dateTime={createdAt}>{new Date(createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+        </div>
+        <span className="font-receipt">{amount}</span>
+        {onRemove && id && <Button variant="destructive" className="w-11 shrink-0 px-0" disabled={saving} aria-label={`Remove payment of ${amount} · ${description}`}
+          onClick={() => {
+            if (window.confirm(`Remove this payment? ${description} ${amount}. This only changes the Tab record.`)) onRemove(id)
+          }}><Trash2 size={16} aria-hidden="true" /></Button>}
+      </div>
+    })}
+  </details>
 }

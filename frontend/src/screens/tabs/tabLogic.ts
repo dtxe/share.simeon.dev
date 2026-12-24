@@ -1,8 +1,8 @@
-import type { GuestTabDetail, TabGroup } from '../../lib/api'
+import type { TabDetail, TabGroup } from '../../lib/api'
 
 export type EditingGroup = TabGroup & { origin: 'confirmed' | 'suggested' | 'pending' | 'separate' }
 
-export function initialGroups(tab: GuestTabDetail): EditingGroup[] {
+export function initialGroups(tab: Pick<TabDetail, 'people' | 'billPeople' | 'suggestedPeople'>): EditingGroup[] {
   const confirmed: EditingGroup[] = tab.people.map(person => ({
     origin: 'confirmed',
     id: person.id,

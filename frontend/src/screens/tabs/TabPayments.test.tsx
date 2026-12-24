@@ -55,6 +55,7 @@ it('logs a partial payment in cents, resets on reopen and confirms removal', asy
   const { user, respond, update } = mount(tab)
   await user.click(await screen.findByRole('button', { name: 'Record payment' }))
   const form = within(await screen.findByRole('dialog'))
+  expect(form.queryByText(/Log money already sent|Only you can see the payment history|Shared balances update automatically/)).toBeNull()
   expect(form.getByLabelText('From')).toHaveProperty('value', 'b')
   expect(form.getByLabelText('To')).toHaveProperty('value', 'a')
   const amount = form.getByLabelText('Amount in USD')

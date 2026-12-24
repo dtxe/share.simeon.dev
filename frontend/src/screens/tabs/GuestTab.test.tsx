@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Router } from 'wouter'
 import { memoryLocation } from 'wouter/memory-location'
 import App from '../../App'
@@ -8,10 +9,40 @@ import { guestApi } from '../../lib/api'
 
 const prefix = '/api/tab-edit/te_invite'
 const tab = {
-  id: 'trip', title: 'Trip', notes: null, revision: 'v1', bills: [], people: [], billPeople: [], suggestedPeople: [],
+  id: 'trip', title: 'Trip', notes: null, revision: 'v1', bills: [], people: [], billPeople: [], suggestedPeople: [], paymentHistory: [],
   totals: { pendingPeopleCount: 0, allocatedCents: 0, allocationGapCents: 0, pendingCents: 0, knownTotalPaidCents: 0 },
 }
 const bill = { id: 'one', title: 'Lunch', subtotalCents: 0, totalPaidCents: null, missingTotal: true, allocationGapCents: 0, unassignedDishCount: 0 }
+
+it.each(['/t/tv_invite', '/edit/te_invite'])('shows read-only payment history on %s even without bills or balances', async path => {
+  const payment = { fromName: 'Bob', toName: 'Alice', amountCents: 407, createdAt: '2026-11-09T14:45:00Z' }
+  vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ ...tab, paymentHistory: [payment] }))
+  const { hook } = memoryLocation({ path })
+  const user = userEvent.setup()
+  render(<QueryClientProvider client={new QueryClient()}><Router hook={hook}><App /></Router></QueryClientProvider>)
+  await user.click(await screen.findByText('Payment history'))
+  const history = screen.getByText('Bob paid Alice').closest('details')!
+  expect(history.open).toBe(true)
+  expect(within(history).getByText('$4.07')).toBeTruthy()
+  expect(history.querySelector('time')?.dateTime).toBe(payment.createdAt)
+  expect(screen.queryByRole('button', { name: /Record payment|Remove payment/ })).toBeNull()
+})
+
+it('matches guest balance, payer and share labels to same-name payment participants', async () => {
+  const people = ['a', 'b'].map((id, i) => ({
+    id, name: 'Alex', displayName: `Alex · #${i + 1}`, balanceCents: 0, owedCents: 500, contributions: [{ billId: bill.id, owedCents: 500 }],
+  }))
+  const paymentHistory = [{ fromName: 'Alex · #2', toName: 'Alex · #1', amountCents: 500, createdAt: '2026-11-09T14:45:00Z' }]
+  const bills = [{ ...bill, payerId: 'a', totalPaidCents: 1000, missingTotal: false, allocatedCents: 1000 }]
+  const billPeople = people.map(person => ({ tabPersonId: person.id, billId: bill.id }))
+  vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ ...tab, people, paymentHistory, bills, billPeople }))
+  const { hook } = memoryLocation({ path: '/edit/te_invite' })
+  render(<Router hook={hook}><App /></Router>)
+  await userEvent.setup().click(await screen.findByText('Payment history'))
+  expect(screen.getByText('Alex · #2 paid Alex · #1')).toBeTruthy()
+  expect(screen.getByText('Paid by Alex · #1')).toBeTruthy()
+  for (const person of people) expect(screen.getAllByText(person.displayName)).toHaveLength(2)
+})
 
 it('shows each unfinished bill under the shared total without a calculation dropdown', async () => {
   const dinner = { ...bill, id: 'two', title: 'Dinner', totalPaidCents: 3000, missingTotal: false, allocatedCents: 2500, allocationGapCents: 500, unassignedDishCount: 1 }

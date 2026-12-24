@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
 import { ApiError, guestApi, type GuestTabDetail } from '../../lib/api'
 import BillWorkspace from '../BillWorkspace'
-import { BalanceList, LoadingError, PersonMoney, TabTotalsCard } from './TabCommon'
+import { BalanceList, PaymentHistory, LoadingError, PersonMoney, TabTotalsCard } from './TabCommon'
 import { PeopleEditor } from './TabPeople'
 import { billFixHref, billIssues, knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
 import { card, errorText, field } from './tabStyles'
@@ -67,6 +67,7 @@ function GuestSummary({ token, tab }: { token: string; tab: GuestTabDetail }) {
     </div>
   </main>
 
+  const people = tab.people.map(p => ({ ...p, name: p.displayName ?? p.name }))
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-28 pt-5">
     <div className="flex items-center justify-between"><Badge tone="positive">Guest editor</Badge>
       <Button variant="ghost" onClick={() => { save.reset(); setDraft({ title: tab.title, notes: tab.notes ?? '', revision: tab.revision }) }}><Pencil size={16} />Edit Tab</Button>
@@ -74,14 +75,15 @@ function GuestSummary({ token, tab }: { token: string; tab: GuestTabDetail }) {
     <h1 className="break-words text-xl font-semibold">{tab.title}</h1>
     {tab.notes && <p className="whitespace-pre-wrap break-words text-sm">{tab.notes}</p>}
     <TabTotalsCard bills={tab.bills} totals={tab.totals} />
-    {tab.people[0]?.balanceCents != null && <section className={card}><BalanceList people={tab.people} /></section>}
+    {people[0]?.balanceCents != null && <section className={card}><BalanceList people={people} /></section>}
+    <PaymentHistory payments={tab.paymentHistory} />
     <h2 className="flex items-center gap-2 font-semibold">Bills <Badge>{tab.bills.length}</Badge></h2>
     {!tab.bills.length && <p className="text-sm text-foreground-muted">Add the first receipt to this Tab.</p>}
     <div className="space-y-2">
       {tab.bills.map(bill => <Link key={bill.id} href={billFixHref(bill.id, tab.id, 'receipt')} className={`${card} flex items-center gap-3`}>
         <div className="min-w-0 flex-1 space-y-1"><strong className="block break-words">{bill.title}</strong>
           {bill.billDate && <p className="text-xs text-foreground-muted">{bill.billDate}</p>}
-          {bill.payerId && <p className="text-sm text-primary">Paid by {tab.people.find(person => person.id === bill.payerId)?.name}</p>}
+          {bill.payerId && <p className="text-sm text-primary">Paid by {people.find(person => person.id === bill.payerId)?.name}</p>}
           {billIssues(bill).map(issue => <Badge key={issue.kind} tone="attention">{issue.badge}</Badge>)}
           <span className="block text-xs text-primary">Edit bill</span>
         </div>
@@ -99,7 +101,7 @@ function GuestSummary({ token, tab }: { token: string; tab: GuestTabDetail }) {
           <PersonMoney amount={bill?.missingTotal ? null : person.owedCents} provisional />
         </div>
       })}
-      {tab.people.filter(person => person.contributions.length).map(person => {
+      {people.filter(person => person.contributions.length).map(person => {
         const bills = tab.bills.filter(b => person.contributions.some(line => line.billId === b.id))
         return <div key={person.id} className="flex justify-between gap-2"><span>{person.name}</span><PersonMoney amount={knownPersonAmount(person.owedCents, bills)} provisional={personHasOpenAmounts(bills)} /></div>
       })}

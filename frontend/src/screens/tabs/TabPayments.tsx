@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { UseMutationResult } from '@tanstack/react-query'
-import { ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -9,7 +9,7 @@ import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
 import { ApiError, type TabDetail, type TabPaymentChange } from '../../lib/api'
 import { parseTotalCents } from '../../lib/parseTotal'
 import { formatCents } from '../../lib/split'
-import { BalanceList, BillStatus } from './TabCommon'
+import { BalanceList, BillStatus, PaymentHistory } from './TabCommon'
 import { billIssues, plural } from './tabPresentation'
 import { card, errorText, field } from './tabStyles'
 
@@ -81,28 +81,9 @@ export function TabPayments({ tab, write }: Props) {
       {canRecord && <Button variant="secondary" className="w-full" disabled={saving} onClick={() => { write.reset(); setRecording(tab) }}>
         <Plus size={16} aria-hidden="true" />Record payment
       </Button>}
-      {tab.payments.length > 0 && <details className="group border-t border-dashed border-border text-sm">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
-          <span>Payment history <Badge>{tab.payments.length}</Badge></span>
-          <ChevronDown size={16} aria-hidden="true" className="group-open:rotate-180" />
-        </summary>
-        {tab.payments.map(payment => {
-          const description = `${names.get(payment.fromId)} paid ${names.get(payment.toId)}`
-          const amount = formatCents(payment.amountCents)
-          return <div key={payment.id} className="flex items-center gap-2 border-t border-border py-2">
-            <div className="min-w-0 flex-1 break-words">{description}
-              <time className="block text-xs text-foreground-muted" dateTime={payment.createdAt}>{new Date(payment.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
-            </div>
-            <span className="font-receipt">{amount}</span>
-            <Button variant="destructive" className="w-11 shrink-0 px-0" disabled={saving} aria-label={`Remove payment of ${amount} · ${description}`}
-              onClick={() => {
-                if (window.confirm(`Remove this payment? ${description} ${amount}. This only changes the Tab record.`)) {
-                  write.mutate({ revision: tab.revision, removePaymentId: payment.id })
-                }
-              }}><Trash2 size={16} aria-hidden="true" /></Button>
-          </div>
-        })}
-      </details>}
+      <PaymentHistory payments={tab.payments.map(p => ({
+        ...p, fromName: names.get(p.fromId)!, toName: names.get(p.toId)!,
+      }))} saving={saving} onRemove={removePaymentId => write.mutate({ revision: tab.revision, removePaymentId })} />
     </section>}
     {write.error && !recording && !failedBill && <p role="alert" className="text-sm text-warning">{errorText(write.error)}</p>}
     {recording && <PaymentDrawer tab={recording} write={write} close={() => { setRecording(null); write.reset() }} />}
@@ -128,9 +109,8 @@ function PaymentDrawer({ tab, write, close }: Props & { close: () => void }) {
   return <Drawer.Root open onOpenChange={open => { if (!open && !busy) close() }}>
     <Drawer.Portal>
       <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
-      <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[90dvh] max-w-md overflow-y-auto rounded-t-2xl bg-surface p-5 pb-8">
-        <Drawer.Title className="text-lg font-semibold">Record payment</Drawer.Title>
-        <Drawer.Description className="my-3 text-sm text-foreground-muted">Log money already sent. Only you can see the payment history. Shared balances update automatically.</Drawer.Description>
+      <Drawer.Content aria-describedby={undefined} className="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[90dvh] max-w-md overflow-y-auto rounded-t-2xl bg-surface p-5 pb-8">
+        <Drawer.Title className="mb-3 text-lg font-semibold">Record payment</Drawer.Title>
         <form onSubmit={event => {
           event.preventDefault()
           if (!busy && !stale && valid && fromId && toId && fromId !== toId) {
