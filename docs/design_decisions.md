@@ -130,7 +130,7 @@ The latest UI redesign supersedes the original multi-step mobile wizard (`/peopl
 - `/history` is a separate lightweight bill list. Account/history recovery lives in `ProfileDrawer` from the header, not in a welcome-screen banner. Anonymous logout warns about loss of access (not deletion) and offers recovery setup/cancellation. A stored passkey with sign-in feature-disabled gets a distinct temporary-unavailability warning. Email verification fields retain purpose, labels and cancellation.
 - `/s/:token` remains chrome-free and read-only, but now mirrors the settle presentation with public notes and pre-expanded/expandable person cards when public dish detail is available. Notes are plain text only and are intentionally public to link holders.
 
-## Undo for deleted bill items
+## Undo for deleted and edited bill items
 
 Item deletion takes effect immediately in the live split. Postgres keeps the last
 five removed items per bill for five minutes each, including exact assignments.
@@ -144,6 +144,18 @@ order, source, quantity, price and shares. A successful item list replacement
 clears recovery records. Removing a person invalidates records referencing that
 person. Expiry is enforced on read and restore, with physical removal in the
 hourly sweep. See the [undo plan](plans/06-undo-deleted-items.md) for details.
+
+Migration 0020 gives saved name and price changes a separate five-edit limit
+per bill and a five-minute window per edit. Only fields changed by that save
+are reversed. A rename can be undone independently of a later price change.
+For repeated edits to one field, the owner undoes the newest first. The server
+checks both edit order and current values under the bill lock, so changing a
+price away and back cannot make a stale Undo valid. Undo preserves assignments
+and the entered total paid.
+
+Removing an item hides its edits. Restoring it reattaches any remaining history
+with fresh IDs and the original expiry times. Replacing the item list clears
+both histories. Only owner bill detail includes the available edits.
 
 ## Frontend visual language
 The shipped redesign uses a restrained receipt-led system rather than generic app chrome: warm paper background (`#faf9f7`), white paper cards, dashed dividers, green accent, and JetBrains Mono as the global typeface. `.font-receipt` is still applied explicitly to money, counts, URLs, and receipt-like summaries so numeric UI gets tabular figures even if the global font changes later.
