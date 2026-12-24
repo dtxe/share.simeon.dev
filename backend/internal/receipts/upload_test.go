@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"hash/crc32"
-	"image"
-	"image/jpeg"
 	"io"
 	"strings"
 	"testing"
@@ -89,18 +87,19 @@ func writePNGChunk(out *bytes.Buffer, chunkType string, data []byte) {
 	binary.Write(out, binary.BigEndian, crc.Sum32())
 }
 
+type fixedOutput []byte
+
+func (data fixedOutput) Normalize(context.Context, io.Reader) ([]byte, error) { return data, nil }
+
 func TestReservedPathDigest(t *testing.T) {
 	ctx := context.Background()
-	for _, storage := range []ReceiptStorage{New(t.TempDir(), testNormalizer{}), NewS3(&fakeS3{}, nil, "bucket", "receipts", testNormalizer{})} {
+	output := fixedOutput("normalized JPEG")
+	for _, storage := range []ReceiptStorage{New(t.TempDir(), output), NewS3(&fakeS3{}, nil, "bucket", "receipts", output)} {
 		path, err := AllocatePath("bill")
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw := new(bytes.Buffer)
-		if err := jpeg.Encode(raw, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
-			t.Fatal(err)
-		}
-		digest, n, err := SaveAt(ctx, storage, path, raw)
+		digest, n, err := SaveAt(ctx, storage, path, strings.NewReader("source"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,8 +109,8 @@ func TestReservedPathDigest(t *testing.T) {
 		}
 		normalized, err := io.ReadAll(r)
 		r.Close()
-		want := sha256.Sum256(normalized)
-		if err != nil || n == 0 || len(normalized) != n || !bytes.Equal(digest, want[:]) {
+		want := sha256.Sum256(output)
+		if err != nil || !bytes.Equal(normalized, output) || len(normalized) != n || !bytes.Equal(digest, want[:]) {
 			t.Fatal("digest must match normalized object")
 		}
 	}
