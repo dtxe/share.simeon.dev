@@ -144,6 +144,15 @@ func (s *Server) handlePublicView(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	current, err := s.Store.GetByViewToken(r.Context(), token)
+	if err != nil || current.ID != sess.ID {
+		writeJSONError(w, 404, "not found")
+		return
+	}
+	if current.BillRevision != sess.BillRevision {
+		storeErrToStatus(w, store.ErrBillConflict)
+		return
+	}
 	// Deliberately built by hand (not sessionSummary()) so the internal
 	// session UUID and any future field added to the owner-facing summary
 	// don't leak here just because someone forgot to update this endpoint.
@@ -154,6 +163,8 @@ func (s *Server) handlePublicView(w http.ResponseWriter, r *http.Request) {
 		"billDate":       sess.BillDate,
 		"subtotalCents":  sess.SubtotalCents,
 		"totalPaidCents": sess.TotalPaidCents,
+		"receiptVersion": sess.ReceiptRevision,
+		"provisional":    sess.TotalSource == "derived" || sess.ItemsNeedReview || sess.TotalNeedsReview,
 		"hasReceipt":     sess.ReceiptImagePath != nil,
 		"people":         publicPeople,
 		"dishes":         publicDishes,

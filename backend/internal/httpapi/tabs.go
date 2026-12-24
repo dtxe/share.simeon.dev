@@ -222,7 +222,7 @@ func (s *Server) handleTabGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeTabDetail(w, r, d)
+	s.writeTabDetail(w, r, d)
 }
 
 type tabPatch struct {
@@ -345,7 +345,7 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeTabDetail(w, r, d)
+	s.writeTabDetail(w, r, d)
 }
 
 type tabGroupInput struct {
@@ -517,7 +517,7 @@ func (s *Server) handleTabPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeTabDetail(w, r, d)
+	s.writeTabDetail(w, r, d)
 }
 func (s *Server) handleTabDelete(w http.ResponseWriter, r *http.Request) {
 	owner, ok := requireUser(w, r)

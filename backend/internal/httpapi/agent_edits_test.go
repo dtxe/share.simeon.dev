@@ -158,12 +158,18 @@ func TestAgentEditWorkflow(t *testing.T) {
 	if len(page["bills"].([]any)) != 1 || page["nextCursor"] == nil {
 		t.Fatal(page)
 	}
-	call(auth, "list_bills", obj{"cursor": page["nextCursor"]}, 200)
+	next := call(auth, "list_bills", obj{"cursor": page["nextCursor"]}, 200)
+	if rows := next["bills"].([]any); len(rows) != 1 || rows[0].(obj)["billId"] == page["bills"].([]any)[0].(obj)["billId"] {
+		t.Fatal("pagination repeated or lost a bill")
+	}
 	matches := call(auth, "list_bills", obj{"query": "diner", "from": "2026-01-01", "to": "2026-12-01", "tabId": tabID, "hasReceipt": false}, 200)
 	if len(matches["bills"].([]any)) != 1 {
 		t.Fatal(matches)
 	}
-	call(auth, "list_tabs", obj{"query": "week"}, 200)
+	found := call(auth, "list_tabs", obj{"query": "week"}, 200)
+	if rows := found["tabs"].([]any); len(rows) != 1 || rows[0].(obj)["tabId"] != tabID {
+		t.Fatal("Tab search did not find Weekend")
+	}
 	deletion := call(auth, "delete_bill", obj{"billId": billID, "dryRun": true}, 200)
 	changed := call(auth, "update_tab_bills", obj{"tabId": tabID, "revision": updated["revision"], "removeBillIds": []any{billID}}, 200)
 	call(guest, "get_bill", obj{"billId": billID}, 404)

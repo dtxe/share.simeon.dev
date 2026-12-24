@@ -90,6 +90,11 @@ func SaveAt(ctx context.Context, storage ReceiptStorage, path string, r io.Reade
 }
 
 func SaveWithDigest(ctx context.Context, storage ReceiptStorage, sessionID string, r io.Reader) (string, []byte, error) {
+	// Custom storage can implement Save without the private path reservation API.
+	if _, ok := storage.(imageWriter); !ok {
+		path, err := storage.Save(ctx, sessionID, r)
+		return path, nil, err
+	}
 	path, err := AllocatePath(sessionID)
 	if err != nil {
 		return "", nil, err

@@ -86,7 +86,7 @@ func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
 		}
 		k := fmt.Sprintf("b%d", i+1)
 		keys[b.ID] = k
-		bills = append(bills, map[string]any{"key": k, "payerName": payer, "receiptKey": b.ReceiptKey, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing})
+		bills = append(bills, map[string]any{"key": k, "payerName": payer, "receiptKey": b.ReceiptKey, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "dishCount": b.DishCount, "peopleCount": b.PeopleCount, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing, "totalSource": b.TotalSource, "itemsNeedReview": b.ItemsNeedReview, "totalNeedsReview": b.TotalNeedsReview})
 	}
 	people := []map[string]any{}
 	for _, p := range d.People {

@@ -15,6 +15,8 @@ func TestParseReceiptURI(t *testing.T) {
 		{"/api/view/bv_token/receipt", "", "bv_token", true},
 		{"/api/sessions/550e8400-e29b-41d4-a716-446655440000/receipt", "550e8400-e29b-41d4-a716-446655440000", "", true},
 		{"/api/view/bv_AbC123_-token/receipt", "", "bv_AbC123_-token", true},
+		{"/api/sessions/bill-1/receipt?v=12", "bill-1", "", true},
+		{"/api/view/bv_token/receipt?v=12&x=1", "", "", false},
 		{"/api/sessions/bill-1/receipt?x=1", "", "", false},
 		{"/api/sessions/bill-1/receipt/extra", "", "", false},
 		{"/api/sessions/bill%2Fchild/receipt", "", "", false},

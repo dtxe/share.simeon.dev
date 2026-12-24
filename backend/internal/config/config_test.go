@@ -56,6 +56,23 @@ func setMigrationEnv(t *testing.T) {
 	t.Setenv("S3_CREDENTIALS", `{"userName":"u","accessKey":"a","secretKey":"s"}`)
 }
 
+func TestAgentPublicOrigin(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("AGENT_ENABLED", "true")
+	for _, base := range []string{"http://share.example", "https://share.example/api", "https://user@share.example", "https://share.example?x"} {
+		t.Setenv("PUBLIC_BASE_URL", base)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PUBLIC_BASE_URL") {
+			t.Errorf("accepted invalid guide origin %q: %v", base, err)
+		}
+	}
+	for _, base := range []string{"https://share.example", "http://127.0.0.1:5173"} {
+		t.Setenv("PUBLIC_BASE_URL", base+"/")
+		if cfg, err := Load(); err != nil || cfg.PublicBaseURL != base {
+			t.Errorf("cannot use guide origin %q: %v", base, err)
+		}
+	}
+}
+
 func TestLoadDefaultsToKimiK2P7Pricing(t *testing.T) {
 	setRequiredEnv(t)
 

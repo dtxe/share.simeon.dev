@@ -17,6 +17,7 @@ import (
 )
 
 type Server struct {
+	agents    agentRefs
 	Pool      *pgxpool.Pool
 	Cfg       *config.Config
 	Auth      *auth.Manager
@@ -31,10 +32,12 @@ type Server struct {
 func NewRouter(s *Server) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	// auth.ClientIP applies the configured proxy trust policy on each route.
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
 	r.Use(cors(s.Cfg))
+	s.agentRoutes(r)
+	s.agentTokenRoutes(r)
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -203,12 +206,13 @@ func (s *Server) billEditorRoutes(api chi.Router) {
 	api.Get("/sessions/{id}", s.handleGetSession)
 	api.Patch("/sessions/{id}", s.handleUpdateSession)
 	api.Post("/sessions/{id}/people", s.handleAddPerson)
-	api.Patch("/people/{personId}", s.handleRenamePerson)
-	api.Delete("/people/{personId}", s.handleDeletePerson)
+	api.With(browserRevision).Patch("/people/{personId}", s.handleRenamePerson)
+	api.With(browserRevision).Delete("/people/{personId}", s.handleDeletePerson)
 	api.Post("/sessions/{id}/dishes", s.handleAddDish)
-	api.Patch("/dishes/{dishId}", s.handleUpdateDish)
-	api.Delete("/dishes/{dishId}", s.handleDeleteDish)
-	api.Put("/portions", s.handleUpsertPortion)
+	api.With(browserRevision).Patch("/dishes/{dishId}", s.handleUpdateDish)
+	api.With(browserRevision).Delete("/dishes/{dishId}", s.handleDeleteDish)
+	api.Put("/sessions/{id}/assignments", s.handleAssignments)
+	api.With(browserRevision).Put("/portions", s.handleUpsertPortion)
 	api.Post("/sessions/{id}/receipt", s.handleUploadReceipt)
 	api.Get("/sessions/{id}/receipt", s.handleGetReceipt)
 	api.Head("/sessions/{id}/receipt", s.handleGetReceipt)

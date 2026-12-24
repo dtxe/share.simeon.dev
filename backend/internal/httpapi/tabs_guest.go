@@ -138,13 +138,14 @@ func (s *Server) handleGuestAddBill(w http.ResponseWriter, r *http.Request) {
 }
 
 // Select guest fields explicitly so future owner controls stay private.
-func writeTabDetail(w http.ResponseWriter, r *http.Request, d *tabDetail) {
+func (s *Server) writeTabDetail(w http.ResponseWriter, r *http.Request, d *tabDetail) {
+	d.AgentEnabled = s.Cfg.AgentEnabled
 	if _, guest := store.Guest(r.Context()); !guest {
 		writeJSON(w, 200, d)
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"id": d.ID, "title": d.Title, "notes": d.Notes, "revision": d.Revision,
+		"agentEnabled": d.AgentEnabled, "id": d.ID, "title": d.Title, "notes": d.Notes, "revision": d.Revision,
 		"bills": d.Bills, "people": d.People, "billPeople": d.BillPeople,
 		"suggestedPeople": d.Suggestions, "totals": d.Totals,
 	})

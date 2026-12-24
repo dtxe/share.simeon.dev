@@ -61,6 +61,7 @@ type Config struct {
 	OTPVerifyRatePerIPPerHr  int
 	OTPHashPepper            string
 
+	AgentEnabled                   bool
 	EmailIntakeEnabled             bool
 	EmailIntakeRecipient           string
 	ForwardEmailWebhookKey         string
@@ -302,6 +303,7 @@ func Load() (*Config, error) {
 		OTPVerifyRatePerIPPerHr:  getInt("OTP_VERIFY_RATE_PER_IP_PER_HOUR", 30),
 		OTPHashPepper:            getEnv("OTP_HASH_PEPPER", ""),
 
+		AgentEnabled:                   getBool("AGENT_ENABLED", false),
 		EmailIntakeEnabled:             getBool("EMAIL_INTAKE_ENABLED", false),
 		EmailIntakeRecipient:           getEnv("EMAIL_INTAKE_RECIPIENT", ""),
 		ForwardEmailWebhookKey:         getEnv("FORWARDEMAIL_WEBHOOK_KEY", ""),
@@ -329,6 +331,17 @@ func Load() (*Config, error) {
 		UploadDir: getEnv("UPLOAD_DIR", "/data/uploads"),
 
 		Debug: getBool("DEBUG", false),
+	}
+	if cfg.AgentEnabled {
+		// This origin is embedded in executable examples in the public guide.
+		base := strings.TrimSuffix(cfg.PublicBaseURL, "/")
+		u, err := url.Parse(base)
+		if err != nil || u.Hostname() == "" || u.Scheme+"://"+u.Host != base ||
+			strings.ContainsAny(u.Host, "'`\"") ||
+			(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+			return nil, fmt.Errorf("AGENT_ENABLED requires PUBLIC_BASE_URL to be an HTTPS origin or local development origin")
+		}
+		cfg.PublicBaseURL = base
 	}
 	if cfg.ReceiptStorage != "s3" && cfg.ReceiptStorage != "local" {
 		return nil, fmt.Errorf("RECEIPT_STORAGE must be 's3' or 'local', got %q", cfg.ReceiptStorage)

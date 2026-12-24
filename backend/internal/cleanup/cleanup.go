@@ -32,10 +32,14 @@ func Run(ctx context.Context, s *store.Store, rs receipts.ReceiptStorage) {
 	sweep(ctx, s, rs)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	deletions := time.NewTicker(time.Minute)
+	defer deletions.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-deletions.C:
+			processQueue(ctx, s, rs)
 		case <-ticker.C:
 			sweep(ctx, s, rs)
 		}

@@ -18,6 +18,10 @@ import (
 )
 
 func storeErrToStatus(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrBillConflict) {
+		writeJSONError(w, 409, "This bill changed. Review its current values and try again.")
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSONError(w, http.StatusNotFound, "not found")
 		return
@@ -64,6 +68,13 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionSummaryDTO struct {
+	CurrencyReview     bool       `json:"currencyReview"`
+	ReceiptVersion     string     `json:"receiptVersion"`
+	TotalSource        string     `json:"totalSource"`
+	ItemsNeedReview    bool       `json:"itemsNeedReview"`
+	TotalNeedsReview   bool       `json:"totalNeedsReview"`
+	BillRevision       string     `json:"billRevision"`
+	ReceiptKind        string     `json:"receiptKind"`
 	ID                 string     `json:"id"`
 	Title              *string    `json:"title"`
 	Notes              *string    `json:"notes"`
@@ -81,6 +92,13 @@ type sessionSummaryDTO struct {
 
 func sessionSummary(b store.BillSession) sessionSummaryDTO {
 	return sessionSummaryDTO{
+		CurrencyReview:     b.CurrencyReview,
+		ReceiptVersion:     b.ReceiptRevision,
+		BillRevision:       b.BillRevision,
+		ReceiptKind:        b.ReceiptKind,
+		TotalSource:        b.TotalSource,
+		ItemsNeedReview:    b.ItemsNeedReview,
+		TotalNeedsReview:   b.TotalNeedsReview,
 		ID:                 b.ID,
 		Title:              b.Title,
 		Notes:              b.Notes,
@@ -141,12 +159,21 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Reject a mixed snapshot if an editor changed any field or child row
+	// during these reads. The client can refetch without losing its drafts.
+	if err := s.Store.VerifyBillRevision(r.Context(), sess); err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
 	if _, guest := store.Guest(r.Context()); guest {
 		writeJSON(w, 200, map[string]any{
 			"session": map[string]any{
 				"id": sess.ID, "title": sess.Title, "restaurantName": sess.RestaurantName,
 				"subtotalCents": sess.SubtotalCents, "totalPaidCents": sess.TotalPaidCents,
-				"hasReceipt": sess.ReceiptImagePath != nil,
+				"hasReceipt": sess.ReceiptImagePath != nil, "billRevision": sess.BillRevision,
+				"totalSource": sess.TotalSource, "itemsNeedReview": sess.ItemsNeedReview,
+				"totalNeedsReview": sess.TotalNeedsReview, "receiptKind": sess.ReceiptKind,
+				"currencyReview": sess.CurrencyReview, "receiptVersion": sess.ReceiptRevision,
 			},
 			"people": people, "dishes": dishes, "portions": portions,
 		})
@@ -178,6 +205,8 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateSessionBody struct {
+	BillRevision   string     `json:"billRevision"`
+	ConfirmItems   bool       `json:"confirmItems"`
 	Title          *string    `json:"title"`
 	Notes          *string    `json:"notes"`
 	RestaurantName *string    `json:"restaurantName"`
@@ -232,7 +261,11 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.Store.UpdateSession(r.Context(), id, userID, store.SessionPatch{
+	if body.ConfirmItems && body.BillRevision == "" {
+		writeJSONError(w, 400, "expected bill revision")
+		return
+	}
+	err := s.Store.UpdateSession(store.WithBillRevision(r.Context(), body.BillRevision), id, userID, store.SessionPatch{ConfirmItems: body.ConfirmItems,
 		Title:          body.Title,
 		Notes:          body.Notes,
 		RestaurantName: body.RestaurantName,
@@ -550,4 +583,53 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Replace all portions of a dish in one revision-checked transaction.
+func (s *Server) handleAssignments(w http.ResponseWriter, r *http.Request) {
+	owner, ok := requireBillEditor(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		BillRevision string           `json:"billRevision"`
+		Assignment   store.Assignment `json:"assignment"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.BillRevision == "" || !validUUID(body.Assignment.DishID) {
+		writeJSONError(w, 400, "invalid assignment")
+		return
+	}
+	for _, p := range body.Assignment.Shares {
+		if !validUUID(p.PersonID) {
+			writeJSONError(w, 400, "invalid person")
+			return
+		}
+	}
+	err := s.Store.ReplaceAssignments(store.WithBillRevision(r.Context(), body.BillRevision), chi.URLParam(r, "id"), owner, []store.Assignment{body.Assignment})
+	if errors.Is(err, store.ErrAssignment) {
+		writeJSONError(w, 400, "invalid shares")
+		return
+	}
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// New editors send the bill revision captured when they started editing.
+// Older clients without a precondition retain their existing behavior.
+func browserRevision(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v := r.Header.Get("If-Match"); v != "" {
+			if len(v) < 3 || v[0] != '"' || v[len(v)-1] != '"' {
+				writeJSONError(w, 400, "invalid bill revision")
+				return
+			}
+			r = r.WithContext(store.WithBillRevision(r.Context(), v[1:len(v)-1]))
+		}
+		next.ServeHTTP(w, r)
+	})
 }

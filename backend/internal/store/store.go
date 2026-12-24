@@ -36,6 +36,8 @@ type BillSession struct {
 	TotalSource            string
 	ItemsNeedReview        bool
 	TotalNeedsReview       bool
+	CurrencyReview         bool
+	ReceiptRevision        string
 	ID                     string
 	OwnerUserID            string
 	Title                  *string
@@ -90,8 +92,8 @@ func (s *Store) CreateSession(ctx context.Context, ownerUserID string) (*BillSes
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO bill_sessions (owner_user_id)
 		VALUES ($1)
-		RETURNING id::text, subtotal_cents, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review
-	`, ownerUserID).Scan(&b.ID, &b.SubtotalCents, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview)
+		RETURNING id::text, subtotal_cents, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, currency_review, receipt_revision::text
+	`, ownerUserID).Scan(&b.ID, &b.SubtotalCents, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.CurrencyReview, &b.ReceiptRevision)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +104,7 @@ func (s *Store) CreateSession(ctx context.Context, ownerUserID string) (*BillSes
 func (s *Store) ListSessionsByOwner(ctx context.Context, ownerUserID string) ([]BillSession, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
-		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, share_token, view_token_hash IS NOT NULL
+		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, currency_review, receipt_revision::text, share_token, view_token_hash IS NOT NULL
 		FROM bill_sessions
 		WHERE owner_user_id = $1
 		ORDER BY updated_at DESC
@@ -117,7 +119,7 @@ func (s *Store) ListSessionsByOwner(ctx context.Context, ownerUserID string) ([]
 		var b BillSession
 		b.OwnerUserID = ownerUserID
 		if err := rows.Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
-			&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.ShareToken, &b.ShareLinkExists); err != nil {
+			&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.CurrencyReview, &b.ReceiptRevision, &b.ShareToken, &b.ShareLinkExists); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -131,10 +133,10 @@ func (s *Store) GetSession(ctx context.Context, id, ownerUserID string) (*BillSe
 	b.OwnerUserID = ownerUserID
 	err := s.Pool.QueryRow(ctx, `
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
-		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, share_token, view_token_hash IS NOT NULL
+		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, currency_review, receipt_revision::text, share_token, view_token_hash IS NOT NULL
 		FROM bill_sessions
 		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx)).Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
-		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.ShareToken, &b.ShareLinkExists)
+		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.CurrencyReview, &b.ReceiptRevision, &b.ShareToken, &b.ShareLinkExists)
 	if err != nil {
 		return nil, noRows(err)
 	}
@@ -550,11 +552,11 @@ func (s *Store) GetByViewToken(ctx context.Context, rawToken string) (*BillSessi
 	var b BillSession
 	err := s.Pool.QueryRow(ctx, `
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
-		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review
+		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, bill_revision::text, receipt_kind, total_source, items_need_review, total_needs_review, currency_review, receipt_revision::text
 		FROM bill_sessions
 		WHERE view_token_hash = $1
 	`, sum[:]).Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
-		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview)
+		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.BillRevision, &b.ReceiptKind, &b.TotalSource, &b.ItemsNeedReview, &b.TotalNeedsReview, &b.CurrencyReview, &b.ReceiptRevision)
 	if err != nil {
 		return nil, noRows(err)
 	}
@@ -579,6 +581,20 @@ func (s *Store) GetBreakdownByViewToken(ctx context.Context, rawToken string) (*
 		return nil, split.Result{}, err
 	}
 	return s.computeBreakdown(ctx, sess)
+}
+
+// VerifyBillRevision guards browser projections assembled across several
+// reads. Content mutations and their revision advance in the same commit.
+func (s *Store) VerifyBillRevision(ctx context.Context, b *BillSession) error {
+	var revision string
+	err := s.Pool.QueryRow(ctx, `SELECT bill_revision::text FROM bill_sessions WHERE id=$1 AND `+billAccess, b.ID, b.OwnerUserID, GuestToken(ctx)).Scan(&revision)
+	if err != nil {
+		return noRows(err)
+	}
+	if revision != b.BillRevision {
+		return ErrBillConflict
+	}
+	return nil
 }
 
 func (s *Store) computeBreakdown(ctx context.Context, sess *BillSession) (*BillSession, split.Result, error) {
@@ -645,6 +661,11 @@ func (s *Store) computeBreakdown(ctx context.Context, sess *BillSession) (*BillS
 		totalPaid = *sess.TotalPaidCents
 	}
 
+	if sess.OwnerUserID != "" {
+		if err := s.VerifyBillRevision(ctx, sess); err != nil {
+			return nil, split.Result{}, err
+		}
+	}
 	return sess, split.Compute(dishes, portions, peopleIDs, totalPaid), nil
 }
 

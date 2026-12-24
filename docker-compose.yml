@@ -121,7 +121,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "8001:8001"
+      - "${FRONTEND_BIND_ADDRESS:-0.0.0.0}:8001:8001"
 
 volumes:
   pgdata:

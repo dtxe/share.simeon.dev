@@ -8,6 +8,7 @@ import (
 )
 
 type meResponse struct {
+	AgentEnabled      bool    `json:"agentEnabled"`
 	Email             *string `json:"email"`
 	HasEmail          bool    `json:"hasEmail"`
 	HasBills          bool    `json:"hasBills"`
@@ -37,6 +38,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(meResponse{
+		AgentEnabled:      s.Cfg.AgentEnabled,
 		Email:             email,
 		HasEmail:          email != nil,
 		HasBills:          hasBills,

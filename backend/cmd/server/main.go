@@ -166,7 +166,7 @@ func main() {
 		}()
 	}
 
-	router := httpapi.NewRouter(&httpapi.Server{
+	api := &httpapi.Server{
 		Pool:      pool,
 		Cfg:       cfg,
 		Auth:      authManager,
@@ -176,7 +176,13 @@ func main() {
 		Store:     st,
 		Receipts:  rs,
 		Inbound:   inbound,
-	})
+	}
+	router := httpapi.NewRouter(api)
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		api.RunAgentReceipts(cleanupCtx)
+	}()
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

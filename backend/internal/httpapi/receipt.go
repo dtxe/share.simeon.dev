@@ -28,12 +28,21 @@ const maxExtractPerSession = 5
 
 const receiptPresignTTL = 45 * time.Second
 
-// parseReceiptURI accepts only the two public receipt URL shapes. Queries are
-// deliberately rejected: the object key always comes from the authorized DB
+// parseReceiptURI accepts only the two public receipt URL shapes. Only a numeric
+// display version is allowed. The object key always comes from the authorized DB
 // row, never from a client-controlled value.
 func parseReceiptURI(raw string) (ownerID, viewToken string, ok bool) {
 	u, err := url.ParseRequestURI(raw)
-	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Fragment != "" {
+		return "", "", false
+	}
+	if u.RawQuery != "" {
+		v, e := strconv.ParseUint(strings.TrimPrefix(u.RawQuery, "v="), 10, 64)
+		if e != nil || u.RawQuery != "v="+strconv.FormatUint(v, 10) {
+			return "", "", false
+		}
+	}
+	if u.IsAbs() || u.Host != "" {
 		return "", "", false
 	}
 	const ownerPrefix = "/api/sessions/"
@@ -130,7 +139,8 @@ func (s *Server) handleUploadReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := chi.URLParam(r, "id")
 
-	if _, err := s.Store.GetSession(r.Context(), sessionID, userID); err != nil {
+	current, err := s.Store.GetSession(r.Context(), sessionID, userID)
+	if err != nil {
 		storeErrToStatus(w, err)
 		return
 	}
@@ -147,7 +157,7 @@ func (s *Server) handleUploadReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	relPath, err := s.Receipts.Save(r.Context(), sessionID, file)
+	relPath, digest, err := receipts.SaveWithDigest(r.Context(), s.Receipts, sessionID, file)
 	if err != nil {
 		if s.Cfg.Debug {
 			log.Printf("debug: receipt upload session=%s: %v", sessionID, err)
@@ -161,14 +171,20 @@ func (s *Server) handleUploadReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.Store.SetReceiptImagePath(r.Context(), sessionID, userID, relPath); err != nil {
+	expected := r.PostFormValue("billRevision")
+	if expected == "" {
+		expected = current.BillRevision
+	}
+	ctx := store.WithBillRevision(r.Context(), expected)
+	revision, err := s.Store.SetReceipt(ctx, sessionID, userID, relPath, "photo", digest)
+	if err != nil {
 		if compensationErr := compensateReceipt(r.Context(), s.Receipts, s.Store.EnqueueReceiptDeletion, relPath); compensationErr != nil {
 			log.Printf("receipt upload compensation failed session=%s: %v", sessionID, compensationErr)
 		}
 		storeErrToStatus(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	writeJSON(w, 200, map[string]string{"billRevision": revision})
 }
 
 func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +219,7 @@ func (s *Server) serveReceipt(w http.ResponseWriter, ctx context.Context, sess *
 	w.Header().Set("Content-Disposition", `inline; filename="receipt.jpg"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if w.Header().Get("Cache-Control") == "" {
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	_, _ = io.Copy(w, f)
 }
@@ -226,6 +242,30 @@ func (s *Server) handleExtract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if sess.CurrencyReview {
+		writeJSONError(w, 409, "This receipt uses another currency. Enter the items and total manually in USD.")
+		return
+	}
+	if sess.ReceiptKind != "photo" {
+		writeJSONError(w, 409, "Upload a complete receipt photo to scan this bill.")
+		return
+	}
+	expected := r.Header.Get("If-Match")
+	if (s.Cfg.AgentEnabled && expected == "") || (expected != "" && expected != `"`+sess.BillRevision+`"`) {
+		storeErrToStatus(w, store.ErrBillConflict)
+		return
+	}
+	ctx = store.WithBillRevision(ctx, sess.BillRevision)
+	release, err := s.claimBrowserScan(ctx, sess)
+	if err != nil {
+		if errors.Is(err, errScanActive) {
+			writeJSONError(w, http.StatusConflict, "A scan is already running for this bill.")
+			return
+		}
+		storeErrToStatus(w, err)
+		return
+	}
+	defer release()
 	ip := auth.ClientIP(r, s.Cfg.TrustedProxy, s.Cfg.RealIPHeader)
 	if s.Cfg.RateLimitsEnabled {
 		if allowed, window, threshold, err := s.RL.AllowExtractPerIPDetailed(ctx, ip); err == nil && !allowed {
