@@ -36,7 +36,13 @@ type tabTotals struct {
 	PendingPeople int   `json:"pendingPeopleCount"`
 	Complete      bool  `json:"complete"`
 }
+
+// Bind each public photo to this view link, bill and current storage object.
+// A position in the list could silently serve the wrong photo after reordering.
+const tabReceiptKey = `encode(sha256(t.view_token_hash || uuid_send(b.id) || convert_to(b.receipt_image_path, 'UTF8')), 'hex')`
+
 type tabBill struct {
+	ReceiptKey *string `json:"-"`
 	ID         string  `json:"id"`
 	Title      string  `json:"title"`
 	Date       *string `json:"billDate"`
@@ -137,13 +143,13 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 	for i, p := range d.People {
 		indexes[p.ID] = i
 	}
-	rows, err = tx.Query(ctx, `SELECT b.id::text, COALESCE(NULLIF(b.title,''),NULLIF(b.restaurant_name,''),'Untitled bill'),b.bill_date::text,b.total_paid_cents FROM tab_bills tb JOIN bill_sessions b ON b.id=tb.bill_id JOIN tabs t ON t.id=tb.tab_id AND b.owner_user_id=t.owner_user_id WHERE tb.tab_id=$1 ORDER BY tb.sort_order`, id)
+	rows, err = tx.Query(ctx, `SELECT b.id::text, COALESCE(NULLIF(b.title,''),NULLIF(b.restaurant_name,''),'Untitled bill'),b.bill_date::text,b.total_paid_cents,`+tabReceiptKey+` FROM tab_bills tb JOIN bill_sessions b ON b.id=tb.bill_id JOIN tabs t ON t.id=tb.tab_id AND b.owner_user_id=t.owner_user_id WHERE tb.tab_id=$1 ORDER BY tb.sort_order`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var b tabBill
-		if err = rows.Scan(&b.ID, &b.Title, &b.Date, &b.Total); err != nil {
+		if err = rows.Scan(&b.ID, &b.Title, &b.Date, &b.Total, &b.ReceiptKey); err != nil {
 			rows.Close()
 			return nil, err
 		}

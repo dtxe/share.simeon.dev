@@ -200,6 +200,6 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
       </div>
     </>}
     <ConfirmPerson tab={tab} personId={confirmPerson} onClose={() => setConfirmPerson(null)} onConfirmed={setNotice} />
-    <ShareLinkDrawer open={shareOpen} onOpenChange={setShareOpen} title="Share this Tab" disclosure="Anyone with this link can see the note and people’s totals. It does not grant access to the original bills." shareUrl={shareUrl} shareLinkExists={shareExists} shareLinkAvailable={!!shareUrl} rotateConfirm={rotateConfirm} onRotateConfirmChange={setRotateConfirm} onRotate={() => void share('rotate')} onRevoke={() => void share('revoke')} onCreate={() => void share('create')} rotating={shareBusy} error={shareError} />
+    <ShareLinkDrawer open={shareOpen} onOpenChange={setShareOpen} title="Share this Tab" disclosure="Anyone with this link can see the Tab note, people’s totals and receipt photos. They can’t edit the Tab or its bills." shareUrl={shareUrl} shareLinkExists={shareExists} shareLinkAvailable={!!shareUrl} rotateConfirm={rotateConfirm} onRotateConfirmChange={setRotateConfirm} onRotate={() => void share('rotate')} onRevoke={() => void share('revoke')} onCreate={() => void share('create')} rotating={shareBusy} error={shareError} />
   </main>
 }

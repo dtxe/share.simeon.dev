@@ -49,3 +49,14 @@ test('an entirely unpriced Tab does not present an invented zero total', () => {
   assert.match(text(free), /\$0\.00/)
   assert.ok(!nodes(free).some(node => node.type === 'Badge'))
 })
+
+test('read-only Tab links open Bills with a photo only for bills that have one', () => {
+  const bills = [{ ...bill, missingTotal: false, totalPaidCents: 1500, receiptKey: 'photo' }, { ...bill, key: 'b2', missingTotal: false, totalPaidCents: 0 }]
+  const module = load('../src/screens/tabs/PublicTab.tsx', {
+    '@tanstack/react-query': { useQuery: () => ({ data: { title: 'Weekend', bills, totals, people: [] }, dataUpdatedAt: 0 }) },
+    '../../lib/api': { api: { publicTabReceiptUrl: (token: string, key: string) => `/api/tab-view/${token}/receipts/${key}` }, ApiError: class extends Error {} },
+  })
+  const tree = nodes(module.PublicTab({ token: 'view' }))
+  assert.equal(tree.find(node => node.type === 'Section')!.props.open, true)
+  assert.deepEqual(tree.filter(node => node.type === 'BillStatus').map(node => node.props.receiptUrl), ['/api/tab-view/view/receipts/photo', undefined])
+})

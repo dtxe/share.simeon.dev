@@ -76,7 +76,7 @@ export interface TabDetail {
 }
 export interface PublicTabView {
   title: string; notes: string | null; totals: TabTotals
-  bills: (Omit<TabBill, 'id'> & { key: string })[]
+  bills: (Omit<TabBill, 'id'> & { key: string; receiptKey: string | null })[]
   people: { key: string; name: string; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
 }
 export type TabGroup = { id?: string; name: string; personIds: string[] }
@@ -160,6 +160,7 @@ export const api = {
   shareTab: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share`, { method: 'POST' }),
   rotateTabShare: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share/rotate`, { method: 'POST' }),
   revokeTabShare: (id: string) => request<void>(`/tabs/${enc(id)}/share`, { method: 'DELETE' }),
+  publicTabReceiptUrl: (token: string, key: string) => `/api/tab-view/${enc(token)}/receipts/${enc(key)}`,
   getPublicTab: (token: string) => request<PublicTabView>(`/tab-view/${enc(token)}`, { credentials: 'omit' }),
   deleteSession: (id: string) => request<void>(`/sessions/${enc(id)}`, { method: 'DELETE' }),
   getMe: () => request<{ email: string | null; hasEmail: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),

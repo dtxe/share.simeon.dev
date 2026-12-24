@@ -116,7 +116,12 @@ func NewRouter(s *Server) http.Handler {
 		s.billEditorRoutes(guest)
 	})
 
-	r.With(s.globalRateLimit).Get("/api/tab-view/{token}", s.handleTabPublic)
+	r.Route("/api/tab-view/{token}", func(view chi.Router) {
+		view.Use(s.globalRateLimit)
+		view.Get("/", s.handleTabPublic)
+		view.Get("/receipts/{key}", s.handleTabPublic)
+		view.Head("/receipts/{key}", s.handleTabPublic)
+	})
 
 	// Public, read-only share view — deliberately its own mount with no
 	// Identify middleware, so a view-token request can never touch

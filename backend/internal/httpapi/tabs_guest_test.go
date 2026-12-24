@@ -147,8 +147,25 @@ func TestTabGuest(t *testing.T) {
 	if !strings.Contains(pub, `"knownTotalPaidCents":160`) || !strings.Contains(pub, "Breakfast") || !strings.Contains(pub, "Sam") || strings.Contains(pub, token) {
 		t.Fatal(pub)
 	}
+	var public struct {
+		Bills []struct {
+			ReceiptKey *string `json:"receiptKey"`
+		} `json:"bills"`
+	}
+	if err := json.Unmarshal([]byte(pub), &public); err != nil || len(public.Bills) != 3 || public.Bills[0].ReceiptKey != nil || public.Bills[2].ReceiptKey == nil || strings.Contains(pub, bill) || strings.Contains(pub, "normalized.jpg") {
+		t.Fatalf("public photo projection: %s", pub)
+	}
+	photo := "/api/tab-view/" + view + "/receipts/" + *public.Bills[2].ReceiptKey
+	image := call("GET", photo, "", nil, 200)
+	if image.Body.String() != "photo" || image.Header().Get("Content-Type") != "image/jpeg" || image.Header().Get("Cache-Control") != "no-store" || image.Header().Get("X-Session") != "" {
+		t.Fatal("invalid receipt response")
+	}
+	call("GET", photo+"x", owner, nil, 404)
+	call("GET", "/api/tab-view/"+view+"/receipts/"+bill, "", nil, 404)
+	call("GET", strings.Replace(photo, view, token, 1), "", nil, 404)
 	rev = field(call("GET", path, owner, nil, 200), "revision")
 	call("PATCH", path, owner, map[string]any{"revision": rev, "billIds": []string{first, second}}, 200)
+	call("GET", photo, "", nil, 404)
 	call("GET", billPath, "", nil, 404)
 	call("DELETE", edit+"/dishes/"+dish, "", nil, 404)
 	call("DELETE", edit+"/people/"+person, "", nil, 404)

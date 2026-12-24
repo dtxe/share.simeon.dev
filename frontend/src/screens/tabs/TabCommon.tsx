@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'wouter'
 import { ArrowRight, ChevronDown, ListChecks } from 'lucide-react'
+import { ReceiptImage } from '../../components/ReceiptImage'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import type { TabTotals } from '../../lib/api'
@@ -73,10 +74,11 @@ export function TabIssues({ totals, bills, tabId, onReviewPeople }: {
   </section>
 }
 
-export function BillStatus({ bill, owner, tabId }: { bill: DisplayBill; owner: boolean; tabId?: string }) {
+export function BillStatus({ bill, owner, tabId, receiptUrl }: { bill: DisplayBill; owner: boolean; tabId?: string; receiptUrl?: string }) {
   const issues = billIssues(bill)
   return <div className={`${card} space-y-2`}>
     <div className="flex items-start justify-between gap-3"><strong className="min-w-0 break-words">{bill.title}</strong><PersonMoney amount={bill.missingTotal ? null : bill.totalPaidCents} /></div>
+    {receiptUrl && <ReceiptImage key={receiptUrl} src={receiptUrl} label={`View receipt photo for ${bill.title}`} size={88} />}
     {bill.billDate && <p className="text-xs text-foreground-muted">{new Date(bill.billDate).toLocaleDateString()}</p>}
     {issues.length > 0 && <div className="flex flex-wrap gap-1.5">{issues.map(issue => <Badge tone="attention" key={issue.kind}>{issue.badge}</Badge>)}</div>}
     {owner && bill.id && (issues.length && tabId

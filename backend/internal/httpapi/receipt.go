@@ -202,7 +202,7 @@ func (s *Server) serveReceipt(w http.ResponseWriter, ctx context.Context, sess *
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Content-Disposition", `inline; filename="receipt.jpg"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if _, guest := store.Guest(ctx); !guest {
+	if w.Header().Get("Cache-Control") == "" {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
 	_, _ = io.Copy(w, f)
