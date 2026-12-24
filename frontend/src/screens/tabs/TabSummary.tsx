@@ -10,6 +10,7 @@ import { Section } from '../../components/ui/Section'
 import { useActiveOwner } from '../../hooks/useActiveOwner'
 import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
 import { api, ApiError, type TabDetail } from '../../lib/api'
+import { AddBills } from './AddBills'
 import { ConfirmPerson, PendingPerson } from './ConfirmPerson'
 import { BillStatus, LoadingError, PersonMoney, TabCalculationDetails, TabIssues, TabPersonCard, TabTotalsCard } from './TabCommon'
 import { billIssues, knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
@@ -34,6 +35,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
   const active = useActiveOwner()
   const bills = useQuery({ queryKey: ['myBills'], queryFn: api.getMyBills })
   const [billsExpanded, setBillsExpanded] = useState<boolean | null>(null)
+  const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [latest, setLatest] = useState<TabDetail | null>(null)
   const [refreshError, setRefreshError] = useState('')
@@ -119,6 +121,12 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     finally { shareBusyRef.current = false; if (active()) setShareBusy(false) }
   }
 
+  if (adding) return <AddBills tab={tab} onClose={count => {
+    setAdding(false)
+    if (count) setNotice(`${plural(count, 'bill')} added.`)
+    window.scrollTo({ top: 0 })
+  }} />
+
   // Editing is a separate mode, not a form below the last saved summary. Its
   // only primary actions are Cancel and Save; sharing cannot publish stale edits.
   if (draft) return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-32">
@@ -156,6 +164,9 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     </div>
   </main>
 
+  const addBills = <Button variant={tab.bills.length ? 'ghost' : 'primary'} className="px-2" onClick={() => setAdding(true)}>
+    <Plus size={16} aria-hidden="true" />Add bills
+  </Button>
   const hasBillIssues = tab.bills.some(bill => billIssues(bill).length > 0)
   const billsOpen = billsExpanded ?? hasBillIssues
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-28">
@@ -163,15 +174,16 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     <Link href="/history?view=tabs" className="inline-flex min-h-11 items-center gap-2 self-start text-sm"><ArrowLeft size={16} aria-hidden="true" />Tabs</Link>
     <div>
       <h1 className="break-words text-lg font-semibold">{tab.title}</h1>
-      <div className="mt-2 flex items-center justify-between gap-2"><Badge>{plural(tab.bills.length, 'bill')}</Badge><div className="flex items-center gap-1">
-      <Button variant="ghost" onClick={edit}><Pencil size={16} aria-hidden="true" />Edit Tab</Button>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-1"><Badge>{plural(tab.bills.length, 'bill')}</Badge><div className="flex items-center gap-1">
+      {tab.bills.length > 0 && addBills}
+      <Button variant="ghost" className="px-2" onClick={edit}><Pencil size={16} aria-hidden="true" />Edit Tab</Button>
       <details className="relative"><summary className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg text-foreground-muted [&::-webkit-details-marker]:hidden" aria-label="More Tab actions"><MoreHorizontal size={20} aria-hidden="true" /></summary><div className="absolute right-0 z-20 w-48 rounded-lg border border-border bg-surface p-2 shadow-lg"><Button variant="destructive" disabled={remove.isPending} onClick={() => { if (window.confirm('Delete this Tab? Its original bills will not be deleted.')) remove.mutate() }}><Trash2 size={16} aria-hidden="true" />Delete Tab</Button></div></details>
       </div></div>
     </div>
     {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
     {remove.isError && <p role="alert">{errorText(remove.error)}</p>}
     {tab.bills.length === 0 ? <section className={`${card} space-y-3 text-center`}>
-      <h2 className="font-semibold">This Tab has no bills yet</h2><p className="text-sm text-foreground-muted">Sharing requires at least one bill.</p><Button onClick={edit}><Plus size={16} aria-hidden="true" />Add bills</Button>
+      <h2 className="font-semibold">This Tab has no bills yet</h2><p className="text-sm text-foreground-muted">Sharing requires at least one bill.</p>{addBills}
     </section> : <>
       <TabTotalsCard totals={tab.totals} bills={tab.bills} />
       <TabIssues totals={tab.totals} bills={tab.bills} tabId={id} onReviewPeople={reviewPeople} />
