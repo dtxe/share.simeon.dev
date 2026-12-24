@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Route, Router, Switch } from 'wouter'
 import userEvent from '@testing-library/user-event'
 import { memoryLocation } from 'wouter/memory-location'
-import { api, type SessionDetail, type TabDetail } from '../lib/api'
+import { api, ApiError, type SessionDetail, type TabDetail } from '../lib/api'
+import { advanceIdentity } from '../lib/identity'
 import BillWorkspace from './BillWorkspace'
 
 vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
@@ -174,4 +175,193 @@ it('does not navigate back to a new bill when a scan finishes after leaving the 
   act(() => user.location.navigate('/history'))
   await act(async () => { finish({ items: [] }) })
   expect(screen.getByText('History destination')).toBeTruthy()
+})
+
+function removedDetail(): SessionDetail {
+  return {
+    ...detail, session: { ...detail.session, subtotalCents: 0 }, dishes: [], portions: [],
+    recentlyRemoved: [{
+      deletionId: 'deleted', dishId: 'food', name: 'Food', unitPriceCents: 100, quantity: 1,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    }],
+  }
+}
+
+async function openItems() {
+  await screen.findByRole('heading', { name: 'Example' })
+  const user = userEvent.setup()
+  const button = await screen.findByRole('button', { name: /Receipt & items/ })
+  if (button.getAttribute('aria-expanded') === 'false') await user.click(button)
+  return user
+}
+
+it('recovers a last-item delete after a lost response, keeps drafts and waits for restore', async () => {
+  const client = mount(detail)
+  const user = await openItems()
+  client.setQueryData(['breakdown', 'test'], {})
+  client.setQueryData(['myBills'], [])
+  client.setQueryData(['tabs', 'tab'], {})
+  await user.type(screen.getByLabelText('Item name'), 'Unsaved')
+  vi.mocked(api.getSession).mockResolvedValue(removedDetail())
+  vi.spyOn(api, 'deleteDish').mockRejectedValue(new Error('Lost response'))
+  await user.click(screen.getByRole('button', { name: 'Remove Food' }))
+  await screen.findByText('Removed Food')
+  expect(screen.queryByLabelText('Price for Food')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  for (const key of [['breakdown', 'test'], ['myBills'], ['tabs', 'tab']]) {
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+  }
+  let finish!: () => void
+  const restore = vi.spyOn(api, 'restoreDish').mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  vi.mocked(api.getSession).mockResolvedValue(detail)
+  const button = screen.getByText('Removed Food').parentElement!.querySelector('button')!
+  await user.dblClick(button)
+  expect(restore).toHaveBeenCalledExactlyOnceWith('test', 'deleted')
+  expect(button.disabled).toBe(true)
+  await act(async () => finish())
+  await screen.findByLabelText('Price for Food')
+  expect(screen.getByText('Restored Food.')).toBeTruthy()
+  expect(screen.queryByText(/Recently removed/)).toBeNull()
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).value).toBe('Unsaved')
+})
+
+it('waits for a blur save before deleting and prevents review during deletion', async () => {
+  const client = mount(detail)
+  const user = await openItems()
+  let finish!: () => void
+  const save = vi.spyOn(api, 'updateDish').mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  const remove = vi.spyOn(api, 'deleteDish').mockImplementation(async () => {
+    vi.mocked(api.getSession).mockResolvedValue(removedDetail())
+  })
+  const price = screen.getByLabelText('Price for Food')
+  await user.clear(price)
+  await user.type(price, '4.20')
+  await user.click(screen.getByRole('button', { name: 'Remove Food' }))
+  expect(save).toHaveBeenCalledExactlyOnceWith('food', { unitPriceCents: 420 })
+  expect(remove).not.toHaveBeenCalled()
+  expect((screen.getByRole('button', { name: 'Review split' }) as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => finish())
+  await screen.findByText('Removed Food')
+  expect(remove).toHaveBeenCalledExactlyOnceWith('food')
+  expect(client.getQueryData(['session', 'test'])).toMatchObject({ dishes: [] })
+})
+
+it('keeps a failed price edit and skips the deletion', async () => {
+  mount(detail)
+  const user = await openItems()
+  const remove = vi.spyOn(api, 'deleteDish')
+  vi.spyOn(api, 'updateDish').mockRejectedValue(new Error('Failed edit'))
+  const price = screen.getByLabelText('Price for Food') as HTMLInputElement
+  await user.clear(price)
+  await user.type(price, '3.00')
+  await user.click(screen.getByRole('button', { name: 'Remove Food' }))
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringMatching(/Could not save/))
+  expect(price.value).toBe('3.00')
+  expect(remove).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Discard edit' }))
+  expect(price.value).toBe('1.00')
+})
+
+it('restores an older deletion after reloading without showing a new quick notice', async () => {
+  const removed = removedDetail()
+  const older = { ...removed.recentlyRemoved![0], deletionId: 'older', dishId: 'tea', name: 'Tea' }
+  mount({ ...removed, recentlyRemoved: [...removed.recentlyRemoved!, older] })
+  const user = await openItems()
+  const restore = vi.spyOn(api, 'restoreDish').mockResolvedValue(undefined)
+  expect(screen.queryByText('Removed Food')).toBeNull()
+  await user.click(await screen.findByText(/Recently removed · 2/))
+  vi.mocked(api.getSession).mockResolvedValue(removed)
+  await user.click(screen.getByRole('button', { name: /Undo removal of Tea/ }))
+  await screen.findByText(/Recently removed · 1/)
+  expect(restore).toHaveBeenCalledExactlyOnceWith('test', 'older')
+})
+
+it('keeps stale amounts out of review when reconciliation fails and supports refresh retry', async () => {
+  mount(detail)
+  const user = await openItems()
+  vi.spyOn(api, 'deleteDish').mockResolvedValue(undefined)
+  vi.mocked(api.getSession).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(removedDetail())
+  await user.click(screen.getByRole('button', { name: 'Remove Food' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect((screen.getByRole('button', { name: 'Review split' }) as HTMLButtonElement).disabled).toBe(true)
+  await user.click(retry)
+  await screen.findByText(/Recently removed · 1/)
+  expect(screen.queryByLabelText('Price for Food')).toBeNull()
+})
+
+it('returns keyboard focus to item entry when the last row disappears', async () => {
+  mount(detail)
+  const user = await openItems()
+  vi.spyOn(api, 'deleteDish').mockResolvedValue(undefined)
+  vi.mocked(api.getSession).mockResolvedValue(removedDetail())
+  screen.getByRole('button', { name: 'Remove Food' }).focus()
+  await user.keyboard('{Enter}')
+  await screen.findByText('Removed Food')
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Item name')))
+})
+
+it('refetches after a restore conflict and removes the unavailable action', async () => {
+  mount(removedDetail())
+  const user = await openItems()
+  vi.spyOn(api, 'restoreDish').mockRejectedValue(new ApiError(409, 'Expired'))
+  vi.mocked(api.getSession).mockResolvedValue({ ...removedDetail(), recentlyRemoved: [] })
+  await user.click(screen.getByText(/Recently removed/))
+  await user.click(screen.getByRole('button', { name: /Undo removal of Food/ }))
+  await screen.findByText('This item can no longer be restored.')
+  expect(screen.queryByText(/Recently removed/)).toBeNull()
+})
+
+it('expires the recovery option on an open bill', async () => {
+  const client = mount(detail)
+  await openItems()
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      client.setQueryData(['session', 'test'], removedDetail())
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(screen.getByText(/Recently removed/)).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(300_000) })
+    expect(screen.queryByText(/Recently removed/)).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('does not continue a pending deletion under a new identity', async () => {
+  mount(detail)
+  const user = await openItems()
+  let finish!: () => void
+  vi.spyOn(api, 'updateDish').mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  const remove = vi.spyOn(api, 'deleteDish')
+  await user.type(screen.getByLabelText('Name for Food'), ' for two')
+  await user.click(screen.getByRole('button', { name: 'Remove Food' }))
+  advanceIdentity()
+  await act(async () => finish())
+  expect(remove).not.toHaveBeenCalled()
+  expect(screen.queryByText('Removed Food')).toBeNull()
+})
+
+it('pauses the quick undo timeout during interaction and leaves the longer recovery window open', async () => {
+  mount(detail)
+  await openItems()
+  vi.spyOn(api, 'deleteDish').mockResolvedValue(undefined)
+  vi.mocked(api.getSession).mockResolvedValue(removedDetail())
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Food' }))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    const notice = screen.getByText('Removed Food')
+    fireEvent.mouseEnter(notice)
+    act(() => vi.advanceTimersByTime(12_000))
+    expect(screen.getByText('Removed Food')).toBeTruthy()
+    fireEvent.mouseLeave(notice)
+    act(() => vi.advanceTimersByTime(10_000))
+    expect(screen.queryByText('Removed Food')).toBeNull()
+    expect(screen.getByText(/Recently removed/)).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
 })

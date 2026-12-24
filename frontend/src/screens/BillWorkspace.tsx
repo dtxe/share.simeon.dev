@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useLocation, useSearch } from 'wouter'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { RecentlyRemoved, UndoNotice } from '../components/DishUndo'
+import { useDishUndo } from '../hooks/useDishUndo'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
 import { Section } from '../components/ui/Section'
@@ -11,7 +13,7 @@ import { PeopleSection } from '../sections/PeopleSection'
 import { TotalPaidSection } from '../sections/TotalPaidSection'
 import { AssignSection } from '../sections/AssignSection'
 import { useEnsureSession } from '../hooks/useEnsureSession'
-import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail } from '../lib/api'
+import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail, type RemovedDish } from '../lib/api'
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
 import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
@@ -56,7 +58,7 @@ export default function BillWorkspace() {
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const context = readTabContext(useSearch())
-  const { data: contextTab, isFetching: refreshingTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !!context.tabId && !!routeId })
+  const { data: contextTab, isFetching: refreshingTab, isRefetchError: tabRefreshFailed } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !!context.tabId && !!routeId })
   const returnTab = contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null
   const ensure = useEnsureSession(routeId)
   const [writeCount, setWriteCount] = useState(0)
@@ -82,7 +84,7 @@ export default function BillWorkspace() {
     }
   }
 
-  const { data, error, isLoading, isFetching } = useQuery({
+  const { data, error, isLoading, isFetching, isRefetchError, isPaused } = useQuery({
     queryKey: ['session', routeId],
     queryFn: () => api.getSession(routeId!),
     enabled: !!routeId,
@@ -106,6 +108,7 @@ export default function BillWorkspace() {
       qc.invalidateQueries({ queryKey: ['session', id] }),
       qc.invalidateQueries({ queryKey: ['breakdown', id] }),
       qc.invalidateQueries({ queryKey: ['tabs'] }),
+      qc.invalidateQueries({ queryKey: ['myBills'] }),
     ])
   }
 
@@ -118,6 +121,36 @@ export default function BillWorkspace() {
 
   const displayedReceiptFlow = routeId ? receiptFlow : newReceiptFlow
   const receiptBusy = displayedReceiptFlow.stage === 'uploading' || displayedReceiptFlow.stage === 'parsing'
+
+  const refreshFailed = isRefetchError || tabRefreshFailed || (isPaused && !!data)
+  const undoBlocked = receiptBusy || pendingPortions > 0 || refreshFailed
+  const undo = useDishUndo(routeId, data?.recentlyRemoved, undoBlocked, write, invalidate)
+  const fields = useRef<HTMLFieldSetElement>(null)
+  const focusIndex = useRef<number | null>(null)
+
+  // Only move focus for keyboard activation, and only if the user hasn't
+  // moved elsewhere while the bill was saving. Touch must not open the IME.
+  function rememberFocus(index = -1) {
+    if (document.activeElement?.matches('button:focus-visible')) focusIndex.current = index
+  }
+  useEffect(() => {
+    if (undo.pending || focusIndex.current === null) return
+    const index = focusIndex.current
+    focusIndex.current = null
+    if (document.activeElement !== document.body || !fields.current) return
+    const names = fields.current.querySelectorAll<HTMLInputElement>('[data-item-name]')
+    const target = names[index] ?? names[names.length - 1]
+    if (target && !target.closest('[hidden]')) target.focus()
+    else fields.current.querySelector('button')?.focus()
+  }, [undo.pending])
+
+  const undoControls = {
+    disabled: undoBlocked || undo.pending,
+    onRestore: (item: RemovedDish) => {
+      rememberFocus()
+      undo.restore(item)
+    },
+  }
 
   // --- section open/collapse orchestration ---
   const [open, setOpen] = useState<Record<SectionId, boolean>>({
@@ -192,6 +225,7 @@ export default function BillWorkspace() {
 
   // --- mutations ---
   const uploadReceipt = async (file: File) => {
+    if (undo.pending) return
     const currentKey = routeId ?? 'new'
     let id: string | null = null
     let phase: 'upload' | 'extract' = 'upload'
@@ -236,11 +270,10 @@ export default function BillWorkspace() {
   })
   const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
     await api.updateDish(dishId, patch)
-    if (routeId) await invalidate(routeId)
-  })
-  const deleteDish = (dishId: string) => write(async () => {
-    await api.deleteDish(dishId)
-    if (routeId) await invalidate(routeId)
+    if (routeId) {
+      await invalidate(routeId)
+      if (qc.getQueryState(['session', routeId])?.status === 'error') throw new Error('Could not refresh item')
+    }
   })
 
   const addPeopleMany = (names: string[]): Promise<string[]> => write(async () => {
@@ -310,7 +343,7 @@ export default function BillWorkspace() {
   }
 
   function goToSettle() {
-    if (receiptBusy || receiptHasDraft || totalHasDraft || writeCount > 0 || pendingPortions > 0 || isFetching) return
+    if (returnBlocked) return
     navigate(`/bill/${routeId}/settle`)
   }
 
@@ -318,7 +351,8 @@ export default function BillWorkspace() {
 
   const assignedCount = dishes.length - unassigned.length
   const saving = writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
-  const reviewHint = receiptBusy ? 'Wait for the receipt scan to finish.'
+  const reviewHint = refreshFailed ? 'Refresh to check the latest amounts.'
+    : receiptBusy ? 'Wait for the receipt scan to finish.'
     : receiptHasDraft ? 'Add or discard the pending item before review.'
     : totalHasDraft ? 'Save or discard the edited total before review.'
     : saving ? 'Saving changes and updating amounts…'
@@ -328,12 +362,12 @@ export default function BillWorkspace() {
     : unassigned.length > 0 ? 'Assign every item before sharing.'
     : session?.totalPaidCents == null ? 'Enter the total paid before sharing.'
     : 'Ready to review your split.'
-  const returnBlocked = receiptBusy || receiptHasDraft || totalHasDraft || saving
+  const returnBlocked = refreshFailed || receiptBusy || receiptHasDraft || totalHasDraft || saving
   const sourceBill = returnTab?.bills.find(bill => bill.id === routeId)
   const returnedIssueResolved = !returnBlocked && !!sourceBill && complete.receipt && complete.people && complete.total && complete.assign && sourceBill.allocationGapCents === 0
 
   return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-40">
+    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-56">
       <AppHeader />
 
       {returnTab && <section className="space-y-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
@@ -346,7 +380,7 @@ export default function BillWorkspace() {
         {!returnTab && <p className="mt-1 text-xs text-foreground-muted">Add items, add people, then assign who shared what. Review split checks the amounts; it does not make payments.</p>}
       </div>
 
-      <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">
+      <fieldset ref={fields} disabled={receiptBusy || undo.pending} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
@@ -367,7 +401,11 @@ export default function BillWorkspace() {
           onUpload={uploadReceipt}
           onAddDish={addDish}
           onUpdateDish={updateDish}
-          onDeleteDish={deleteDish}
+          onDeleteDish={(id, saved) => {
+            rememberFocus(dishes.findIndex(d => d.id === id))
+            return undo.remove(id, saved)
+          }}
+          deleteDisabled={undoBlocked}
           onDraftChange={setReceiptHasDraft}
           initialDraft={initialDraft}
           onDraftUpdate={recordDraft}
@@ -376,6 +414,7 @@ export default function BillWorkspace() {
             setOpen((prev) => ({ ...prev, receipt: false, people: true }))
           }}
         />
+        <RecentlyRemoved items={undo.items} {...undoControls} />
       </Section>
 
       <Section
@@ -426,12 +465,26 @@ export default function BillWorkspace() {
 
       </fieldset>
       <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
+        <span className="sr-only" role="status">{undo.announcement}</span>
+        {refreshFailed ? (
+          <div role="alert" className="flex items-center justify-between gap-2 text-xs text-danger">
+            Could not refresh the bill.
+            <Button variant="secondary" disabled={saving} onClick={() => routeId && void invalidate(routeId)}>Retry</Button>
+          </div>
+        ) : (
+          <>
+            {undo.error && <div role="alert" className="flex items-center gap-2 text-xs text-danger">
+              {undo.error}<Button variant="ghost" size="sm" onClick={undo.clearError}>Dismiss</Button>
+            </div>}
+            {undo.notice && <UndoNotice key={undo.notice.deletionId} item={undo.notice} onDismiss={undo.dismiss} {...undoControls} />}
+          </>
+        )}
         <p id="review-prerequisite" role="status" className="text-xs text-foreground-muted">{reviewHint}</p>
         <div className="flex items-center justify-between gap-2">
           <span className="shrink-0 font-receipt text-xs text-foreground-muted">
             {dishes.length > 0 ? `${assignedCount}/${dishes.length} assigned` : formatCents(session?.subtotalCents ?? 0)}
           </span>
-          {returnTab ? <Button aria-describedby="review-prerequisite" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={returnBlocked} onClick={() => { if (!returnBlocked) navigate(`/tab/${returnTab.id}`) }}>{saving ? 'Saving changes…' : 'Back to Tab'}</Button> : <Button aria-describedby="review-prerequisite" disabled={receiptBusy || receiptHasDraft || totalHasDraft || saving || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
+          {returnTab ? <Button aria-describedby="review-prerequisite" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={returnBlocked} onClick={() => { if (!returnBlocked) navigate(`/tab/${returnTab.id}`) }}>{saving ? 'Saving changes…' : 'Back to Tab'}</Button> : <Button aria-describedby="review-prerequisite" disabled={returnBlocked || dishes.length === 0 || people.length === 0} onClick={goToSettle}>
             {unassigned.length > 0 && dishes.length > 0 && people.length > 0 ? 'Preview incomplete' : 'Review split'}
           </Button>}
         </div>

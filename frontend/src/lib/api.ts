@@ -50,7 +50,17 @@ export interface BreakdownResult {
   unassignedDishIds: string[] | null
 }
 
+export interface RemovedDish {
+  deletionId: string
+  dishId: string
+  name: string
+  unitPriceCents: number
+  quantity: number
+  expiresAt: string
+}
+
 export interface SessionDetail {
+  recentlyRemoved?: RemovedDish[]
   session: SessionSummary
   people: Person[]
   dishes: Dish[]
@@ -206,6 +216,9 @@ export const api = {
   updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) =>
     request<void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteDish: (dishId: string) => request<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE' }),
+
+  restoreDish: (sessionId: string, deletionId: string) =>
+    request<void>(`/sessions/${enc(sessionId)}/dishes/restore`, { method: 'POST', body: JSON.stringify({ deletionId }) }),
 
   upsertPortion: (dishId: string, personId: string, shares: number) =>
     request<void>('/portions', { method: 'PUT', body: JSON.stringify({ dishId, personId, shares }) }),
