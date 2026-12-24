@@ -7,6 +7,7 @@ package receipts
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -52,39 +53,73 @@ func New(dir string, normalizer Normalizer) *LocalStorage {
 	return &LocalStorage{Dir: dir, normalizer: normalizer}
 }
 
-// Save validates and stores an uploaded receipt image, returning the path
-// (relative to Dir) to persist on the bill_sessions row. The returned path
-// component is always server-generated — no byte of the client's original
-// filename is used, which is what makes path traversal / overwrite
-// collisions a non-issue here.
-func (s *LocalStorage) Save(ctx context.Context, sessionID string, r io.Reader) (relPath string, err error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if !isSafePathComponent(sessionID) {
-		return "", fmt.Errorf("receipts: invalid session id")
-	}
-
-	data, err := s.normalizer.Normalize(ctx, r)
-	if err != nil {
-		return "", err
-	}
-
-	dir := filepath.Join(s.Dir, sessionID)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", fmt.Errorf("receipts: creating storage dir: %w", err)
-	}
-
+// AllocatePath lets an upload reserve a private path durably before writing
+// to object storage. No part of a client-provided filename is used.
+func AllocatePath(sessionID string) (string, error) {
 	name, err := randomFilename()
 	if err != nil {
 		return "", err
 	}
-	relPath = filepath.Join(sessionID, name)
-	fullPath := filepath.Join(s.Dir, relPath)
+	return NormalizePath(sessionID + "/" + name)
+}
 
-	f, err := os.OpenFile(fullPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+// Only normalized JPEGs reach either backend. Keep this interface private so
+// callers cannot accidentally bypass normalization for a preallocated key.
+type imageWriter interface {
+	converter() Normalizer
+	writeJPEG(context.Context, string, []byte) error
+}
+
+func SaveAt(ctx context.Context, storage ReceiptStorage, path string, r io.Reader) ([]byte, int, error) {
+	if _, err := NormalizePath(path); err != nil {
+		return nil, 0, err
+	}
+	writer, ok := storage.(imageWriter)
+	if !ok {
+		return nil, 0, fmt.Errorf("receipts: preallocated paths unavailable")
+	}
+	data, err := writer.converter().Normalize(ctx, r)
 	if err != nil {
-		return "", fmt.Errorf("receipts: creating file: %w", err)
+		return nil, 0, err
+	}
+	if err := writer.writeJPEG(ctx, path, data); err != nil {
+		return nil, 0, err
+	}
+	digest := sha256.Sum256(data)
+	return digest[:], len(data), nil
+}
+
+func SaveWithDigest(ctx context.Context, storage ReceiptStorage, sessionID string, r io.Reader) (string, []byte, error) {
+	path, err := AllocatePath(sessionID)
+	if err != nil {
+		return "", nil, err
+	}
+	digest, _, err := SaveAt(ctx, storage, path, r)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, digest, nil
+}
+
+func (s *LocalStorage) Save(ctx context.Context, sessionID string, r io.Reader) (string, error) {
+	path, _, err := SaveWithDigest(ctx, s, sessionID, r)
+	return path, err
+}
+
+func (s *LocalStorage) converter() Normalizer { return s.normalizer }
+
+func (s *LocalStorage) writeJPEG(ctx context.Context, relPath string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fullPath := filepath.Join(s.Dir, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o750); err != nil {
+		return fmt.Errorf("receipts: creating storage dir: %w", err)
+	}
+
+	f, err := os.OpenFile(fullPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return fmt.Errorf("receipts: creating file: %w", err)
 	}
 	committed := false
 	defer func() {
@@ -95,13 +130,13 @@ func (s *LocalStorage) Save(ctx context.Context, sessionID string, r io.Reader) 
 	}()
 
 	if _, err := f.Write(data); err != nil {
-		return "", fmt.Errorf("receipts: writing normalized jpeg: %w", err)
+		return fmt.Errorf("receipts: writing normalized jpeg: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("receipts: closing file: %w", err)
+		return fmt.Errorf("receipts: closing file: %w", err)
 	}
 	committed = true
-	return relPath, nil
+	return nil
 }
 
 // Open returns the stored, re-encoded JPEG bytes for serving.

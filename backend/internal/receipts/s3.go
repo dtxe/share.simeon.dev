@@ -61,25 +61,23 @@ func (s *S3Storage) key(path string) (string, error) {
 }
 
 func (s *S3Storage) Save(ctx context.Context, sessionID string, r io.Reader) (string, error) {
-	data, err := s.normalizer.Normalize(ctx, r)
-	if err != nil {
-		return "", err
-	}
-	name, err := randomFilename()
-	if err != nil {
-		return "", err
-	}
-	path := sessionID + "/" + name
+	path, _, err := SaveWithDigest(ctx, s, sessionID, r)
+	return path, err
+}
+
+func (s *S3Storage) converter() Normalizer { return s.normalizer }
+
+func (s *S3Storage) writeJPEG(ctx context.Context, path string, data []byte) error {
 	key, err := s.key(path)
 	if err != nil {
-		return "", err
+		return err
 	}
 	h := sha256.Sum256(data)
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String("image/jpeg"), ContentDisposition: aws.String(`inline; filename="receipt.jpg"`), CacheControl: aws.String("private, max-age=3600"), Metadata: map[string]string{"sha256": hex.EncodeToString(h[:])}, ServerSideEncryption: types.ServerSideEncryptionAes256})
+	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{IfNoneMatch: aws.String("*"), Bucket: aws.String(s.Bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String("image/jpeg"), ContentDisposition: aws.String(`inline; filename="receipt.jpg"`), CacheControl: aws.String("private, max-age=3600"), Metadata: map[string]string{"sha256": hex.EncodeToString(h[:])}, ServerSideEncryption: types.ServerSideEncryptionAes256})
 	if err != nil {
-		return "", fmt.Errorf("receipts: storing in s3: %w", err)
+		return fmt.Errorf("receipts: storing in s3: %w", err)
 	}
-	return path, nil
+	return nil
 }
 func (s *S3Storage) Open(ctx context.Context, path string) (io.ReadCloser, error) {
 	key, err := s.key(path)
