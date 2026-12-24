@@ -43,6 +43,7 @@ const tabReceiptKey = `encode(sha256(t.view_token_hash || uuid_send(b.id) || con
 
 type tabBill struct {
 	ReceiptKey *string `json:"-"`
+	PayerID    *string `json:"payerId"`
 	ID         string  `json:"id"`
 	Title      string  `json:"title"`
 	Date       *string `json:"billDate"`
@@ -58,6 +59,7 @@ type tabContribution struct {
 	Owed   int64  `json:"owedCents"`
 }
 type tabPerson struct {
+	Balance       *int64            `json:"balanceCents"`
 	ID            string            `json:"id"`
 	Name          string            `json:"name"`
 	Owed          int64             `json:"owedCents"`
@@ -75,6 +77,7 @@ type tabSuggestion struct {
 	PersonIDs []string `json:"personIds"`
 }
 type tabDetail struct {
+	Payments    []tabPayment    `json:"payments"`
 	ID          string          `json:"id"`
 	Title       string          `json:"title"`
 	Notes       *string         `json:"notes"`
@@ -143,13 +146,13 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 	for i, p := range d.People {
 		indexes[p.ID] = i
 	}
-	rows, err = tx.Query(ctx, `SELECT b.id::text, COALESCE(NULLIF(b.title,''),NULLIF(b.restaurant_name,''),'Untitled bill'),b.bill_date::text,b.total_paid_cents,`+tabReceiptKey+` FROM tab_bills tb JOIN bill_sessions b ON b.id=tb.bill_id JOIN tabs t ON t.id=tb.tab_id AND b.owner_user_id=t.owner_user_id WHERE tb.tab_id=$1 ORDER BY tb.sort_order`, id)
+	rows, err = tx.Query(ctx, `SELECT b.id::text, COALESCE(NULLIF(b.title,''),NULLIF(b.restaurant_name,''),'Untitled bill'),b.bill_date::text,b.total_paid_cents,tb.payer_id::text,`+tabReceiptKey+` FROM tab_bills tb JOIN bill_sessions b ON b.id=tb.bill_id JOIN tabs t ON t.id=tb.tab_id AND b.owner_user_id=t.owner_user_id WHERE tb.tab_id=$1 ORDER BY tb.sort_order`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var b tabBill
-		if err = rows.Scan(&b.ID, &b.Title, &b.Date, &b.Total, &b.ReceiptKey); err != nil {
+		if err = rows.Scan(&b.ID, &b.Title, &b.Date, &b.Total, &b.PayerID, &b.ReceiptKey); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -298,6 +301,12 @@ func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*ta
 		return nil, errTabInvalid
 	}
 	d.Totals.Complete = len(d.Bills) > 0 && d.Totals.Missing == 0 && d.Totals.Unassigned == 0 && d.Totals.PendingPeople == 0 && d.Totals.Gap == 0
+	if err = d.loadPayments(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err = d.calculateBalances(indexes); err != nil {
+		return nil, err
+	}
 	raw, _ := json.Marshal(rev)
 	hash := sha256.Sum256(raw)
 	d.Revision = hex.EncodeToString(hash[:])

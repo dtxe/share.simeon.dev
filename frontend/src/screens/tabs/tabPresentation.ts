@@ -1,7 +1,7 @@
 import type { TabBill } from '../../lib/api'
 import { formatCents } from '../../lib/split.ts'
 
-export type DisplayBill = Omit<TabBill, 'id'> & { id?: string; key?: string }
+export type DisplayBill = Omit<TabBill, 'id' | 'payerId'> & { id?: string; key?: string }
 export type BillIssue = {
   kind: 'total' | 'items' | 'difference'
   badge: string
@@ -57,13 +57,12 @@ export function billIssues(bill: DisplayBill): BillIssue[] {
   return issues
 }
 
-export function totalExclusionCopy(bills: DisplayBill[]): string | null {
-  const excluded = [
-    ...bills.filter(bill => bill.missingTotal || bill.totalPaidCents === null).map(bill => bill.title),
-    ...bills.filter(bill => !bill.missingTotal && bill.totalPaidCents !== null && bill.allocationGapCents > 0)
-      .map(bill => `${formatCents(bill.allocationGapCents)} of ${bill.title}`),
-  ]
-  return excluded.length ? `Does not include ${new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(excluded)} yet.` : null
+export function billTotalNote(bill: DisplayBill): string | null {
+  const { title, allocationGapCents: gap } = bill
+  if (bill.missingTotal || bill.totalPaidCents === null) return `Excludes ${title} — total not entered.`
+  if (gap > 0) return `${formatCents(gap)} left to split from ${title}.`
+  if (gap < 0) return `Shares for ${title} exceed the bill total by ${formatCents(-gap)}.`
+  return null
 }
 
 export function knownPersonAmount(amount: number, bills: DisplayBill[]): number | null {

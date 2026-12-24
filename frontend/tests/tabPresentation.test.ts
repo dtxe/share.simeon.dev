@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { billFixHref, billIssues, knownPersonAmount, personHasOpenAmounts, plural, sameNameCandidates, totalExclusionCopy } from '../src/screens/tabs/tabPresentation.ts'
+import { billFixHref, billIssues, billTotalNote, knownPersonAmount, personHasOpenAmounts, plural, sameNameCandidates } from '../src/screens/tabs/tabPresentation.ts'
 import { readTabContext } from '../src/lib/tabContext.ts'
 import type { TabBill } from '../src/lib/api.ts'
 
-const bill: TabBill = { id: 'b1', title: 'Dinner', billDate: null, subtotalCents: 14000, totalPaidCents: 15400, allocatedCents: 13200, allocationGapCents: 2200, unassignedDishCount: 1, missingTotal: false }
+const bill: TabBill = { id: 'b1', title: 'Dinner', payerId: null, billDate: null, subtotalCents: 14000, totalPaidCents: 15400, allocatedCents: 13200, allocationGapCents: 2200, unassignedDishCount: 1, missingTotal: false }
 
 test('unassigned money explains impact and offers one specific action without duplicating the residual', () => {
   const issues = billIssues(bill)
@@ -15,13 +15,12 @@ test('unassigned money explains impact and offers one specific action without du
   assert.match(issues[0].publicExplanation, /sender/)
 })
 
-test('the total caveat names every excluded bill and positive residual, not only missing totals', () => {
-  const coffee = { ...bill, id: 'coffee', title: 'Coffee stop', totalPaidCents: null, missingTotal: true, allocationGapCents: 0 }
-  const dinner = { ...bill, title: 'Friday dinner at Miku' }
-  assert.equal(totalExclusionCopy([dinner, coffee]), 'Does not include Coffee stop and $22.00 of Friday dinner at Miku yet.')
-  assert.equal(totalExclusionCopy([dinner]), 'Does not include $22.00 of Friday dinner at Miku yet.')
-  assert.equal(totalExclusionCopy([{ ...dinner, allocationGapCents: 0 }]), null)
-  assert.equal(totalExclusionCopy([{ ...dinner, allocationGapCents: -100 }]), null)
+test('the shared total explains only missing totals and differences for each bill', () => {
+  const coffee = { ...bill, title: 'Coffee stop', totalPaidCents: null, missingTotal: true, allocationGapCents: 0 }
+  assert.equal(billTotalNote(coffee), 'Excludes Coffee stop — total not entered.')
+  assert.equal(billTotalNote(bill), '$22.00 left to split from Dinner.')
+  assert.equal(billTotalNote({ ...bill, allocationGapCents: 0 }), null)
+  assert.equal(billTotalNote({ ...bill, allocationGapCents: -100 }), 'Shares for Dinner exceed the bill total by $1.00.')
 })
 
 test('missing total has an owner action and a distinct recipient explanation, not a zero share', () => {

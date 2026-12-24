@@ -11,14 +11,15 @@ Running log of decisions that aren't obvious from the code. Full original plan: 
 ## Tabs and indefinite bill retention
 - **Start with one bill.** Owners can start a private Tab after the first meal of a trip. Bills, Tabs, the unused bill workspace and split review open the same picker. Review preselects the current bill. Owners can add up to 50 bills in total and check people before using their combined amounts. Sharing remains a separate choice.
 - **Add bills** only appends selected bills. The full editor handles removals. If another editor adds a receipt before the owner saves, refresh the membership and keep the remaining selections for review so the new receipt stays in the Tab.
-- **Tabs** are saved, editable, shareable collections of existing bills. They aggregate each person's consumption/owed amounts, not debts between people: the app does not record who paid each bill.
+- **Tabs** are saved, editable, shareable collections of existing bills. Each bill can have one payer per Tab. Recording a repayment logs money already sent between two confirmed Tab people. Neither operation changes the original bills or anyone’s share.
+- Balances are available once every bill has a payer, a total, a complete split and confirmed people. A person’s credit equals bills covered plus repayments sent minus repayments received minus their share. A negative balance is what they still owe. Repayments survive membership changes. A person with payment records or a payer assignment cannot be merged away.
 - Bill people remain bill-scoped. A Tab stores explicit mappings to canonical Tab people; normalized-name suggestions require confirmation. Renames keep mappings, while new bill people remain visibly pending until confirmed. Same-name people need not be the same person.
 - Aggregation sums the backend split engine's already-rounded per-bill cents in one consistent snapshot. Missing totals are incomplete, not subtotal fallbacks. Pending mappings and signed allocation gaps are shown separately; unassigned costs are never redistributed to make totals look complete.
 - **UI statuses are separate pills, never app-generated parenthetical suffixes.** Names and titles remain user data. Unknown amounts are not displayed as zero; partial amounts are labelled separately. Owners get a concrete next action, while recipients do not get inaccessible edit controls.
 - **No broad “may change” or live-update notices in the shared view.** These were explicitly rejected during the screenshot review. Keep missing-value labels and precise exclusion captions local, and show owners compact tasks rather than large caution panels. See `docs/reviews/tabs-ui/README.md` for the control/reveal decisions and before/after captures.
 - **Content revisions exclude share-link operations.** Creating, replacing or turning off a link must not invalidate a metadata draft. Focused person confirmation resolves only the chosen bill entry, leaving other unreviewed people untouched.
-- Read-only Tab links show per-person amounts, per-bill labels, public Tab notes, warnings and receipt photos, including on existing links. The API keeps source bill IDs, bill links, bill notes, item records and storage paths private. Each photo request checks the live view token, membership, owner and current receipt object. Photo URLs are scoped to one link and sent with no-store. Later edits update existing links; rotation and revocation are explicit.
-- Owners can separately enable **Can edit** under Share Tab. The `/edit/te_…` link grants access without sign-in to the Tab title, note, people matching, and original bills including receipt uploads, items and splits. A bill shared across Tabs changes everywhere. Guests cannot access bill notes, manage links, delete bills or Tabs, attach bills from history, or remove memberships. New bills are created under the Tab owner and appended in one transaction, with the same 50-bill limit. Each guest link has a separate query cache. The server checks current membership and edit access on every bill mutation, including after image processing. Turning off or replacing one link leaves the other intact.
+- Read-only Tab links show per-person shares and balances, per-bill labels and payer names, public Tab notes, warnings and receipt photos, including on existing links. The API keeps source bill IDs, bill links, bill notes, item records and storage paths private. Each photo request checks the live view token, membership, owner and current receipt object. Photo URLs are scoped to one link and sent with no-store. Later edits update existing links; rotation and revocation are explicit.
+- Owners can separately enable **Can edit** under Share Tab. The `/edit/te_…` link grants access without sign-in to the Tab title, note, people matching, and original bills including receipt uploads, items and splits. A bill shared across Tabs changes everywhere. Only owners can manage payers and repayments or see payment history. Guests cannot access bill notes, manage links, delete bills or Tabs, attach bills from history, or remove memberships. New bills are created under the Tab owner and appended in one transaction, with the same 50-bill limit. Each guest link has a separate query cache. The server checks current membership and edit access on every bill mutation, including after image processing. Turning off or replacing one link leaves the other intact.
 - **Bills and Tabs do not expire.** This supersedes the original 60-day bill retention. Authentication sessions, OTPs and WebAuthn ceremonies still expire. Bills stay stored even if an anonymous owner loses access; optional email/passkeys remain the recovery mechanism.
 - Owners may explicitly delete a bill, transactionally queuing its receipt for deletion and removing its Tab memberships. Removing a bill from a Tab or deleting a Tab never deletes source bills. Empty Tabs are valid saved objects with an Add bills action.
 - See `docs/tabs-plan.md` for the reviewed API/accounting contract. Removing the expiry column requires the matching application version; do not run an older binary against the new schema.
@@ -27,8 +28,13 @@ Running log of decisions that aren't obvious from the code. Full original plan: 
 - **Go + chi** backend, **Postgres** (pgx/v5) durable store, **Redis** for ephemeral counters only (rate limits, LLM daily spend cap) — never identity data.
 - **Vite + React**, Tailwind v4, custom app-specific primitives (`Button`, `Section`, `SegmentedControl`, `Stepper`, `Avatar`) plus `vaul` only for bottom drawers. No shadcn/ui catalog was installed; the shipped UI is bespoke and small. `wouter` for routing over react-router (app only has a handful of routes).
 - **mise** pins Go/Node versions and defines dev tasks; docker compose is still the actual runtime.
-- Go pinned to **1.25** (bumped up from an initial 1.22 pin once it became clear current chi/pgx/migrate/go-redis/go-webauthn releases all require 1.24+). Backend dev hot reload via `air@latest`. Backend's dev-only host port is `8081` (not `8080`) to avoid clashing with the frontend prod nginx image's `8080:80` mapping when compose merges base + override files.
+- Go **1.26.12** is pinned in `.mise.toml`, `backend/go.mod` and all three Go image builders. Keeping the builds and vulnerability checks on the same supported patch release makes standard library findings comparable. Backend development uses Air on host port `8081`.
 - **docker compose** services: postgres, redis, backend, frontend. OTP email always uses a configured real SMTP relay; no local SMTP catcher is part of the stack.
+
+## GitHub Actions
+- Direct pushes to `main` and pull requests run only Gitleaks. Image scanning is disabled.
+- **Actions → Tests → Run workflow** runs frontend tests, build and lint, plus Go vet and race tests with disposable Postgres and Redis. The PDF renderer integration test still needs a separate hardened renderer and `DOCUMENT_RENDERER_TEST_URL`.
+- **Dependency vulnerabilities** runs every Monday at 09:17 UTC or on demand. It checks Go call paths with `govulncheck` and the frontend lockfile with `pnpm audit --audit-level high`. Dependabot alerts and update PRs operate independently.
 
 ## Identity: anonymous by default, email/passkey as optional upgrades
 Went through several rounds of direction before landing here — earlier sketches (bearer edit/view token pair, then client-id header, then mandatory OTP+passkey login) are all superseded.
@@ -115,7 +121,6 @@ Went through several rounds of direction before landing here — earlier sketche
 ## Implementation notes (things that bit us during scaffolding)
 - `go:embed` cannot reference parent directories (`../../migrations` fails) — migrations live at `backend/internal/db/migrations/`, embedded from within the `db` package itself, not at the top-level `backend/migrations/` an earlier sketch assumed.
 - `golang-migrate`'s `iofs` source requires `{version}_{name}.up.sql` / `.down.sql` filenames, not bare `.sql` — every migration needs both files even though we only call `.Up()` at boot.
-- Toolchain: started pinned to Go 1.22 per the original plan, but current chi/pgx/migrate/go-redis/go-webauthn releases all require Go 1.24+ — bumped the pin to **1.25** everywhere (`.mise.toml`, `docker/backend.Dockerfile`, `go.mod`).
 - Header-transport identity mode (`ANON_IDENTITY_TRANSPORT=header`) returns the new session token via an `X-Anon-Session-Token` response header (CORS-exposed) rather than a JSON body field — keeps the `Identify` middleware fully generic across every handler instead of coupling it to specific response shapes.
 
 ## Frontend: thin client over the live API, not a local-first reducer
@@ -133,6 +138,34 @@ The latest UI redesign supersedes the original multi-step mobile wizard (`/peopl
 - `/bill/:id/settle` is the results screen: title editing, subtotal/tax-tip/total receipt summary, public bill notes, person breakdown accordions, optional receipt thumbnail, fixed edit/share actions, and the `ShareLinkDrawer` for copy/native-share. Notes are deliberately free-form but explicitly labeled as visible to anyone with the share link.
 - `/history` is a separate lightweight bill list. Account/history recovery lives in `ProfileDrawer` from the header, not in a welcome-screen banner. Anonymous logout warns about loss of access (not deletion) and offers recovery setup/cancellation. A stored passkey with sign-in feature-disabled gets a distinct temporary-unavailability warning. Email verification fields retain purpose, labels and cancellation.
 - `/s/:token` remains chrome-free and read-only, but now mirrors the settle presentation with public notes and pre-expanded/expandable person cards when public dish detail is available. Notes are plain text only and are intentionally public to link holders.
+
+## Undo for deleted and edited bill items
+
+Item deletion takes effect immediately in the live split. Postgres keeps the last
+five removed items per bill for five minutes each, including exact assignments.
+Only the owner’s bill detail lists recovery options. React Query refreshes those
+options on reload, while the workspace shows a temporary Undo button for its own
+latest deletion. No additional client store is needed.
+
+Delete and restore serialize with assignment changes on the bill row. Restoring
+uses a fresh item ID to isolate delayed requests while retaining the original
+order, source, quantity, price and shares. A successful item list replacement
+clears recovery records. Removing a person invalidates records referencing that
+person. Expiry is enforced on read and restore, with physical removal in the
+hourly sweep. See the [undo plan](plans/06-undo-deleted-items.md) for details.
+
+Migration 0021 gives saved name and price changes a separate five-edit limit
+per bill and a five-minute window per edit. Only fields changed by that save
+are reversed. A rename can be undone independently of a later price change.
+For repeated edits to one field, the owner undoes the newest first. The server
+checks both edit order and current values under the bill lock, so changing a
+price away and back cannot make a stale Undo valid. Undo preserves assignments
+and the entered total paid.
+
+Removing an item hides its edits. Restoring it reattaches any remaining history
+with fresh IDs and the original expiry times. Replacing the item list clears
+both histories. Changes made by a Tab guest are recoverable by the owner.
+Guest and read-only links omit both histories and cannot invoke Undo.
 
 ## Frontend visual language
 The shipped redesign uses a restrained receipt-led system rather than generic app chrome: warm paper background (`#faf9f7`), white paper cards, dashed dividers, green accent, and JetBrains Mono as the global typeface. `.font-receipt` is still applied explicitly to money, counts, URLs, and receipt-like summaries so numeric UI gets tabular figures even if the global font changes later.

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Router } from 'wouter'
 import { memoryLocation } from 'wouter/memory-location'
@@ -12,6 +12,19 @@ const tab = {
   totals: { pendingPeopleCount: 0, allocatedCents: 0, allocationGapCents: 0, pendingCents: 0, knownTotalPaidCents: 0 },
 }
 const bill = { id: 'one', title: 'Lunch', subtotalCents: 0, totalPaidCents: null, missingTotal: true, allocationGapCents: 0, unassignedDishCount: 0 }
+
+it('shows each unfinished bill under the shared total without a calculation dropdown', async () => {
+  const dinner = { ...bill, id: 'two', title: 'Dinner', totalPaidCents: 3000, missingTotal: false, allocatedCents: 2500, allocationGapCents: 500, unassignedDishCount: 1 }
+  const totals = { ...tab.totals, knownTotalPaidCents: 3000, allocatedCents: 2500, allocationGapCents: 500, complete: false }
+  vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ ...tab, bills: [bill, dinner], totals }))
+  const { hook } = memoryLocation({ path: '/edit/te_invite' })
+  render(<Router hook={hook}><App /></Router>)
+  const total = within(await screen.findByRole('region', { name: 'Total shared' }))
+  expect(total.getByText('$25.00')).toBeTruthy()
+  expect(total.getByText('Excludes Lunch — total not entered.')).toBeTruthy()
+  expect(total.getByText('$5.00 left to split from Dinner.')).toBeTruthy()
+  expect(screen.queryByText('How totals add up')).toBeNull()
+})
 
 it('creates bills lazily, edits an existing bill and stays inside the guest link', async () => {
   const paths: string[] = []
@@ -56,6 +69,33 @@ it('creates bills lazily, edits an existing bill and stays inside the guest link
   expect(paths.filter(path => path === prefix + '/sessions')).toHaveLength(1)
   expect(paths).toContain(prefix + '/sessions/one/dishes')
   expect(paths.every(path => path.startsWith(prefix))).toBe(true)
+  for (const [, init] of fetch.mock.calls) expect(init?.credentials).toBe('omit')
+})
+
+it('saves and removes an item using only the guest link', async () => {
+  let dishes = [{ id: 'tea', name: 'Tea', unitPriceCents: 320 }]
+  const writes: string[] = []
+  const fetch = vi.spyOn(window, 'fetch').mockImplementation(async (url, init) => {
+    if (url === prefix) return Response.json({ ...tab, bills: [bill] })
+    if (url === prefix + '/sessions/one') return Response.json({ session: bill, people: [], dishes, portions: [] })
+    if (url !== prefix + '/dishes/tea') throw new Error('Unexpected path')
+    if (init?.method === 'PATCH') dishes[0].name = JSON.parse(String(init.body)).name
+    else if (init?.method === 'DELETE') dishes = []
+    else throw new Error('Unexpected method')
+    writes.push(init.method)
+    return new Response(null, { status: 200, headers: { 'content-length': '0' } })
+  })
+  const user = userEvent.setup()
+  const { hook } = memoryLocation({ path: '/edit/te_invite/bill/one' })
+  render(<Router hook={hook}><App /></Router>)
+  const section = await screen.findByRole('button', { name: /Receipt & items/ })
+  await screen.findByRole('heading', { name: 'Lunch' })
+  if (section.getAttribute('aria-expanded') === 'false') await user.click(section)
+  await user.type(screen.getByLabelText('Name for Tea'), ' pot')
+  await user.click(screen.getByRole('button', { name: 'Remove Tea' }))
+  await waitFor(() => expect(writes).toEqual(['PATCH', 'DELETE']))
+  await waitFor(() => expect(screen.queryByLabelText(/Name for Tea/)).toBeNull())
+  expect(screen.queryByText(/Recently removed|Recent edits|Undo/)).toBeNull()
   for (const [, init] of fetch.mock.calls) expect(init?.credentials).toBe('omit')
 })
 

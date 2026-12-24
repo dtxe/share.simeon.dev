@@ -4,7 +4,7 @@ UI follow-up: the original control layout below is superseded by the screenshot-
 
 ## Approved product decisions
 
-- A **Tab** is a saved, editable collection of bills with cross-bill people mappings and aggregated amounts owed. It does not calculate who owes whom; the app does not record payers.
+- A **Tab** is a saved, editable collection of bills with cross-bill people mappings and aggregated amounts owed. Migration 0022 adds optional bill payers and Tab-level repayments. See `design_decisions.md` for balance semantics.
 - Tabs are shareable using their own live, revocable read-only links.
 - **Bills and Tabs never expire.** Remove bill expiry globally, preserving authentication/session/OTP/WebAuthn expiry and the receipt deletion outbox.
 - Bills remain independently editable and can belong to multiple Tabs. Duplicate membership within one Tab is forbidden.
@@ -18,7 +18,7 @@ Match people is a non-drag-only form: bill people are grouped under canonical Ta
 
 The receipt-style Tab summary shows bill count, known total paid, allocated amount, pending mapping amount and any allocation gap. People expand into per-bill contribution lines, using the backend's rounded values, not frontend dish calculations. Source bill links are owner-only. Offer title/notes editing, membership editing, people editing and sharing. Public notes are explicitly labelled. Every shared Tab page says that amounts and membership update when the owner edits the Tab or its bills.
 
-Read-only pages show Tab title and notes, per-person names and totals, per-bill labels and contributions, completeness warnings and receipt photos. Source bill notes, links, internal IDs, individual bill tokens and dish records stay private. Public access does not provision identity.
+Read-only pages show Tab title and notes, names, shares, balances, bill labels, payers and contributions, completeness warnings and receipt photos. Payment history, source bill notes, links, internal IDs, individual bill tokens and dish records stay private. Public access does not provision identity.
 
 Owners can also enable an independent guest edit link. See `docs/design_decisions.md` for permissions and the effect of edits on shared source bills.
 
@@ -48,9 +48,10 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 - `POST /tabs` body `{title: string, billIds: string[]}` -> `TabDetail` (201). Require 1..50 unique owned bills at creation. Initially all bill people are pending, then the UI confirms suggestions via the people endpoint.
 - `GET /tabs/:id` -> `TabDetail`.
 - `PATCH /tabs/:id` body `{revision: string, title?: string, notes?: string, billIds?: string[]}` -> `TabDetail`. Membership is a complete ordered replacement, 0..50 unique owned bills; prune removed bill-person mappings atomically.
+- `PATCH /tabs/:id` also accepts a revision with exactly one payment operation. Set `payer: {billId, personId}` with a Tab person ID or an empty string to clear. Record `payment: {fromId, toId, amountCents}` between different Tab people, up to 50 times the single-bill total limit. Undo with `removePaymentId`. Each returns the updated Tab and advances its revision.
 - `PUT /tabs/:id/people` body `{revision: string, people: {id?: string, name: string, personIds: string[]}[]}` -> `TabDetail`. Full atomic replacement of canonical groups and mappings. Existing canonical IDs are Tab-scoped; omitted IDs create new groups. Require every current source person mapped exactly once; reject stale roster or stale Tab edits as 409. No cross-owner/nonmember links. Enforce containment using composite foreign keys between source person+bill, member bill+Tab, and canonical person+Tab, not independent FKs alone. Use a NOT NULL owner FK with NO ACTION so a missed account-merge path fails instead of silently losing Tabs.
 - `POST /tabs/:id/people/resolve` body `{revision: string, personId: string, tabPersonId?: string, name?: string}` -> `TabDetail`. Confirms only one currently unmapped member-bill person. An existing Tab person is selected by `tabPersonId`; otherwise create a separate person from the trimmed optional name or source name. Other pending entries remain pending. Ownership, containment and stale-revision checks are atomic.
-- `DELETE /tabs/:id` -> 204, removes only the Tab/mappings/token, not source bills.
+- `DELETE /tabs/:id` -> 204, removes the Tab, payments, mappings and token. Source bills remain.
 - `POST /tabs/:id/share` -> existing share response shape `{viewToken, shareUrl, shareLinkExists, shareLinkAvailable}` with `/t/:token` URL; idempotent get-or-create.
 - `POST /tabs/:id/share/rotate` -> same shape with new token, invalidates previous token.
 - `DELETE /tabs/:id/share` -> 204, revokes public access without generating a replacement token.
@@ -61,13 +62,13 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 
 `TabListItem = {id, title, billCount, createdAt, updatedAt}`.
 
-`TabDetail = {id, title, notes: string|null, revision: string, createdAt, updatedAt, shareLinkExists: boolean, shareUrl: string|null, editUrl?: string, bills: TabBill[], people: TabPerson[], billPeople: TabBillPerson[], suggestedPeople: {name: string, personIds: string[]}[], totals: TabTotals}`.
+`TabDetail = {id, title, notes: string|null, revision: string, createdAt, updatedAt, shareLinkExists: boolean, shareUrl: string|null, editUrl?: string, bills: TabBill[], payments: {id, fromId, toId, amountCents, createdAt}[], people: TabPerson[], billPeople: TabBillPerson[], suggestedPeople: {name: string, personIds: string[]}[], totals: TabTotals}`.
 
 `suggestedPeople` is a backend-generated initial grouping of pending source people only. Match exact normalized names (trim, NFC, collapse internal whitespace, case-insensitive), only when unambiguous and never two people from the same bill. Do not suggest fuzzy matches. Existing confirmed mappings always win. Suggestions are never persisted until the user saves.
 
-`TabBill = {id: string, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
+`TabBill = {id: string, payerId: string|null, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
 
-`TabPerson = {id: string, name: string, owedCents: number, contributions: {billId: string, owedCents: number}[]}`.
+`TabPerson = {id: string, balanceCents: number|null, name: string, owedCents: number, contributions: {billId: string, owedCents: number}[]}`.
 
 `TabBillPerson = {id: string, billId: string, name: string, tabPersonId: string|null, owedCents: number}`.
 
@@ -87,11 +88,11 @@ Under `/api/tab-edit/:token`, GET reads the Tab, PATCH updates its title and not
 
 `GET /api/tab-view/:token/receipts/:receiptKey` serves the current JPEG for that link. Removal, photo replacement and link rotation invalidate old photo URLs.
 
-`PublicTabBill = {key: string, receiptKey: string|null, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
+`PublicTabBill = {key: string, receiptKey: string|null, payerName: string|null, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
 
-`PublicTabPerson = {key: string, name: string, owedCents: number, pending: boolean, contributions: {billKey: string, owedCents: number}[]}`.
+`PublicTabPerson = {key: string, balanceCents?: number|null, name: string, owedCents: number, pending: boolean, contributions: {billKey: string, owedCents: number}[]}`.
 
-Include pending bill people as distinct provisional public rows labelled with their bill title, so the visible rows still sum to allocatedCents. Hide canonical groups with zero remaining links. Public queries poll every 30 seconds while visible, refetch on focus, and show a last-checked timestamp.
+Include pending bill people as distinct provisional public rows labelled with their bill title, so the visible rows still sum to allocatedCents. Hide canonical groups with zero remaining links unless they have an outstanding balance. Public queries poll every 30 seconds while visible, refetch on focus, and show a last-checked timestamp.
 
 Keys are response-local/tab-local opaque references, not source UUIDs. Tokens use independent `tv_` + 128-bit crypto-random values with plaintext retrieval and SHA-256 lookup. GET/rotate must not leak their tokens into unrelated DTOs. Public state is live and may be incomplete; warnings cannot be omitted.
 

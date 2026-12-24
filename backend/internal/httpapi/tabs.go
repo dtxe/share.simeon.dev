@@ -23,6 +23,8 @@ import (
 func tabError(w http.ResponseWriter, err error) {
 	var pg *pgconn.PgError
 	switch {
+	case errors.Is(err, errTabPersonInUse):
+		writeJSONError(w, 422, "Reassign this person’s bills and remove their payments before combining them.")
 	case errors.Is(err, errTabInvalid):
 		writeJSONError(w, 400, "invalid request")
 	case errors.Is(err, errTabConflict):
@@ -224,10 +226,13 @@ func (s *Server) handleTabGet(w http.ResponseWriter, r *http.Request) {
 }
 
 type tabPatch struct {
-	Revision string    `json:"revision"`
-	Title    *string   `json:"title"`
-	Notes    *string   `json:"notes"`
-	BillIDs  *[]string `json:"billIds"`
+	Payer           *tabPayerInput   `json:"payer"`
+	Payment         *tabPaymentInput `json:"payment"`
+	RemovePaymentID *string          `json:"removePaymentId"`
+	Revision        string           `json:"revision"`
+	Title           *string          `json:"title"`
+	Notes           *string          `json:"notes"`
+	BillIDs         *[]string        `json:"billIds"`
 }
 
 func (b *tabPatch) UnmarshalJSON(data []byte) error {
@@ -263,7 +268,13 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 	if !tabDecode(w, r, &b) {
 		return
 	}
-	if b.Revision == "" {
+	actions := 0
+	for _, present := range []bool{b.Payer != nil, b.Payment != nil, b.RemovePaymentID != nil, b.Title != nil || b.Notes != nil || b.BillIDs != nil} {
+		if present {
+			actions++
+		}
+	}
+	if b.Revision == "" || actions != 1 {
 		tabError(w, errTabInvalid)
 		return
 	}
@@ -283,7 +294,7 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, guest := store.Guest(r.Context()); guest && b.BillIDs != nil {
+	if _, guest := store.Guest(r.Context()); guest && (b.BillIDs != nil || b.Payer != nil || b.Payment != nil || b.RemovePaymentID != nil) {
 		tabError(w, errTabInvalid)
 		return
 	}
@@ -310,6 +321,9 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && d.Revision != b.Revision {
 		err = errTabConflict
+	}
+	if err == nil {
+		err = b.applyPaymentChange(ctx, tx, d)
 	}
 	if err == nil && b.BillIDs != nil {
 		err = ownedBills(ctx, tx, owner, *b.BillIDs)
@@ -437,6 +451,18 @@ func (s *Server) handleTabPeople(w http.ResponseWriter, r *http.Request) {
 					err = errTabConflict
 				}
 				seen[p] = true
+			}
+		}
+		// Never discard or silently transfer payments when combining people.
+		// Keep a payer even after their last source bill has been removed.
+		used := d.financialPeople()
+		for _, p := range d.People {
+			if used[p.ID] && !groups[p.ID] {
+				if len(p.Contributions) > 0 {
+					err = errTabPersonInUse
+					break
+				}
+				b.People = append(b.People, tabGroupInput{ID: &p.ID, Name: p.Name})
 			}
 		}
 		if len(seen) != len(source) {

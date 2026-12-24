@@ -1,0 +1,68 @@
+name: Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: share_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d share_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go vet ./...
+        working-directory: backend
+      - name: Create isolated databases for destructive tests
+        run: |
+          for db in email_worker email_link documents; do
+            docker exec "${{ job.services.postgres.id }}" createdb -U postgres "$db"
+          done
+      # Packages share the main test database and run global cleanup sweeps.
+      - run: go test -race -p 1 -count=1 ./...
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost/share_test?sslmode=disable
+          INTAKE_TEST_DATABASE_URL: postgres://postgres:test@localhost/email_worker?sslmode=disable
+          EMAIL_LINK_TEST_DATABASE_URL: postgres://postgres:test@localhost/email_link?sslmode=disable
+          DOCUMENT_DATABASE_URL: postgres://postgres:test@localhost/documents?sslmode=disable
+          REDIS_URL: redis://localhost:6379/0
+          TEST_REDIS_URL: redis://localhost:6379/1
+          DOCUMENT_REDIS_URL: redis://localhost:6379/2
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm test
+        working-directory: frontend

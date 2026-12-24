@@ -74,21 +74,30 @@ func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
 	}
 	bills := []map[string]any{}
 	keys := map[string]string{}
+	names := map[string]string{}
+	for _, p := range d.People {
+		names[p.ID] = p.Name
+	}
 	for i, b := range d.Bills {
+		var payer *string
+		if b.PayerID != nil {
+			name := names[*b.PayerID]
+			payer = &name
+		}
 		k := fmt.Sprintf("b%d", i+1)
 		keys[b.ID] = k
-		bills = append(bills, map[string]any{"key": k, "receiptKey": b.ReceiptKey, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing})
+		bills = append(bills, map[string]any{"key": k, "payerName": payer, "receiptKey": b.ReceiptKey, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing})
 	}
 	people := []map[string]any{}
 	for _, p := range d.People {
-		if len(p.Contributions) == 0 {
+		if len(p.Contributions) == 0 && (p.Balance == nil || *p.Balance == 0) {
 			continue
 		}
 		cs := []map[string]any{}
 		for _, c := range p.Contributions {
 			cs = append(cs, map[string]any{"billKey": keys[c.BillID], "owedCents": c.Owed})
 		}
-		people = append(people, map[string]any{"key": fmt.Sprintf("p%d", len(people)+1), "name": p.Name, "owedCents": p.Owed, "pending": false, "contributions": cs})
+		people = append(people, map[string]any{"key": fmt.Sprintf("p%d", len(people)+1), "name": p.Name, "owedCents": p.Owed, "pending": false, "balanceCents": p.Balance, "contributions": cs})
 	}
 	for _, p := range d.BillPeople {
 		if p.TabPersonID != nil {

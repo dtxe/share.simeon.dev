@@ -7,7 +7,7 @@ import { Badge } from '../../components/ui/Badge'
 import type { TabTotals } from '../../lib/api'
 import { card, errorText } from './tabStyles'
 import { formatCents } from '../../lib/split'
-import { billFixHref, billIssues, knownPersonAmount, plural, totalExclusionCopy, type DisplayBill } from './tabPresentation'
+import { billFixHref, billIssues, billTotalNote, knownPersonAmount, plural, type DisplayBill } from './tabPresentation'
 
 export function LoadingError({ error, retry }: { error: unknown; retry: () => void }) {
   return <main className="mx-auto max-w-md p-6">{error ? <><p role="alert">{errorText(error)}</p><Button variant="secondary" onClick={retry}>Try again</Button></> : <p>Loading Tab…</p>}</main>
@@ -24,30 +24,18 @@ export function PersonMoney({ amount, provisional = false }: { amount: number | 
 
 export function TabTotalsCard({ totals, bills }: { totals: TabTotals; bills: DisplayBill[] }) {
   if (!bills.length) return null
-  const exclusions = totalExclusionCopy(bills)
   const amount = knownPersonAmount(totals.allocatedCents, bills)
-  return <section className={`${card} space-y-3`} aria-label="Tab total">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-sm text-foreground-muted">People’s total</span>
+  return <section className="space-y-1 text-sm text-foreground-muted" aria-label="Total shared">
+    <div className="flex flex-wrap items-center gap-2">
+      <span>Total shared</span>
       {!totals.complete && <Badge tone="attention">So far</Badge>}
+      <span className="ml-auto font-receipt tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</span>
     </div>
-    <p className="font-receipt text-2xl font-semibold tabular-nums">{amount === null ? <Badge>Totals not entered</Badge> : formatCents(amount)}</p>
-    {exclusions && <p className="text-sm text-foreground-muted">{exclusions}</p>}
+    {bills.map(bill => {
+      const note = billTotalNote(bill)
+      return note && <p key={bill.id ?? bill.key} className="break-words">{note}</p>
+    })}
   </section>
-}
-
-export function TabCalculationDetails({ totals }: { totals: TabTotals }) {
-  return <details className="border-t border-dashed border-border pt-2 text-sm">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-foreground-muted [&::-webkit-details-marker]:hidden">
-        How totals add up <ChevronDown size={16} aria-hidden="true" />
-      </summary>
-      <dl className="space-y-2 pb-1">
-        <div className="flex justify-between gap-3"><dt>Bill totals entered</dt><dd className="font-receipt">{formatCents(totals.knownTotalPaidCents)}</dd></div>
-        <div className="flex justify-between gap-3"><dt>Shares shown below</dt><dd className="font-receipt">{formatCents(totals.allocatedCents)}</dd></div>
-        {totals.allocationGapCents !== 0 && <div className="flex justify-between gap-3"><dt>{totals.allocationGapCents > 0 ? 'Still to split' : 'Shares above bill totals'}</dt><dd className="font-receipt">{formatCents(Math.abs(totals.allocationGapCents))}</dd></div>}
-        {totals.pendingCents !== 0 && <div><div className="flex justify-between gap-3"><dt>Shown as separate people</dt><dd className="font-receipt">{formatCents(totals.pendingCents)}</dd></div><p className="mt-1 text-xs text-foreground-muted">Included above, but the person still needs to be confirmed.</p></div>}
-      </dl>
-    </details>
 }
 
 export function TabIssues({ totals, bills, tabId, onReviewPeople }: {
@@ -74,13 +62,14 @@ export function TabIssues({ totals, bills, tabId, onReviewPeople }: {
   </section>
 }
 
-export function BillStatus({ bill, owner, tabId, receiptUrl }: { bill: DisplayBill; owner: boolean; tabId?: string; receiptUrl?: string }) {
+export function BillStatus({ bill, owner, tabId, children, receiptUrl }: { bill: DisplayBill; owner: boolean; tabId?: string; children?: ReactNode; receiptUrl?: string }) {
   const issues = billIssues(bill)
   return <div className={`${card} space-y-2`}>
     <div className="flex items-start justify-between gap-3"><strong className="min-w-0 break-words">{bill.title}</strong><PersonMoney amount={bill.missingTotal ? null : bill.totalPaidCents} /></div>
     {receiptUrl && <ReceiptImage key={receiptUrl} src={receiptUrl} label={`View receipt photo for ${bill.title}`} size={88} />}
     {bill.billDate && <p className="text-xs text-foreground-muted">{new Date(bill.billDate).toLocaleDateString()}</p>}
     {issues.length > 0 && <div className="flex flex-wrap gap-1.5">{issues.map(issue => <Badge tone="attention" key={issue.kind}>{issue.badge}</Badge>)}</div>}
+    {children}
     {owner && bill.id && (issues.length && tabId
       ? <Link href={billFixHref(bill.id, tabId, issues[0].section)} className="inline-flex min-h-11 items-center gap-2 text-sm text-primary underline">{issues[0].action}<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> for {bill.title}</span></Link>
       : <Link href={`/bill/${bill.id}/settle`} className="inline-flex min-h-11 items-center gap-2 text-sm text-primary">View bill<ArrowRight size={14} aria-hidden="true" /><span className="sr-only"> {bill.title}</span></Link>)}
@@ -102,4 +91,22 @@ export function TabPersonCard({ name, amount, billCount, provisional, children }
     </summary>
     <div className="border-t border-dashed border-border pb-2">{children}</div>
   </details>
+}
+
+export function BalanceList({ people }: { people: { name: string; balanceCents?: number | null }[] }) {
+  if (!people.length || people.some(person => person.balanceCents == null)) return null
+  return <div className="space-y-2" aria-live="polite">
+    <div className="flex items-center justify-between gap-2">
+      <h2 className="font-semibold">Balances</h2>
+      {people.every(person => person.balanceCents === 0) && <Badge tone="positive">All settled</Badge>}
+    </div>
+    {people.map(({ name, balanceCents }, index) => <div key={index} className="flex items-baseline justify-between gap-2 text-sm">
+      <span className="min-w-0 break-words">{name}</span>
+      {balanceCents
+        ? <span className={balanceCents > 0 ? 'shrink-0 text-primary' : 'shrink-0'}>
+          {balanceCents > 0 ? 'Gets back' : 'Owes'} <strong className="font-receipt">{formatCents(Math.abs(balanceCents))}</strong>
+        </span>
+        : <span className="shrink-0 text-foreground-muted">Settled</span>}
+    </div>)}
+  </div>
 }

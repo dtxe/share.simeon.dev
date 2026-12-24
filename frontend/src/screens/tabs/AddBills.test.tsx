@@ -11,9 +11,9 @@ const coffee = { id: 'c', title: 'Coffee', totalPaidCents: 900, billDate: '2026-
 const lunch = { ...coffee, id: 'l', title: 'Lunch' }
 const dinner = { ...coffee, id: 'd', title: 'Dinner' }
 const original: TabDetail = {
-  createdAt: '', updatedAt: '', shareUrl: null,
+  createdAt: '', updatedAt: '', shareUrl: null, payments: [],
   id: 'tab', title: 'Weekend', notes: 'Keep this note', revision: 'r1', shareLinkExists: true,
-  bills: [{ ...coffee, subtotalCents: 900, allocatedCents: 900, missingTotal: false, allocationGapCents: 0, unassignedDishCount: 0 }],
+  bills: [{ ...coffee, payerId: null, subtotalCents: 900, allocatedCents: 900, missingTotal: false, allocationGapCents: 0, unassignedDishCount: 0 }],
   totals: { subtotalCents: 900, knownTotalPaidCents: 900, allocatedCents: 900, mappedCents: 900, pendingCents: 0,
     allocationGapCents: 0, missingTotalCount: 0, unassignedDishCount: 0, pendingPeopleCount: 0, complete: true }, people: [], billPeople: [], suggestedPeople: [],
 }
