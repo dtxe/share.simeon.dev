@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Route, Router, Switch } from 'wouter'
 import userEvent from '@testing-library/user-event'
 import { memoryLocation } from 'wouter/memory-location'
-import { api, type SessionDetail, type TabDetail } from '../lib/api'
+import { api, ApiError, type SessionDetail, type TabDetail } from '../lib/api'
 import BillWorkspace from './BillWorkspace'
 
 vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
@@ -81,21 +81,77 @@ it('focuses a fresh empty item row after the first successful item creates a bil
   expect(document.activeElement).toBe(screen.getByLabelText('Item name'))
 })
 
-it('shows Reading and prevents competing manual writes while first extraction is pending', async () => {
+const receiptPhoto = new File(['fake'], 'receipt.jpg', { type: 'image/jpeg' })
+const scannedBill = { ...detail, session: { ...detail.session, hasReceipt: true }, people: [], portions: [] }
+
+it.each(['first upload', 're-upload'])('shows both receipt steps and prevents competing writes during %s', async (scan) => {
+  let finishUpload!: () => void
+  let finishScan!: (result: Awaited<ReturnType<typeof api.extract>>) => void
   vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
-  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
-  const extract = vi.spyOn(api, 'extract').mockReturnValue(new Promise(() => {}))
+  vi.spyOn(api, 'uploadReceipt').mockReturnValue(new Promise(resolve => { finishUpload = resolve }))
+  const extract = vi.spyOn(api, 'extract').mockReturnValue(new Promise(resolve => { finishScan = resolve }))
   const add = vi.spyOn(api, 'addDish')
-  const user = mountNew()
+  const user = scan === 'first upload' ? mountNew() : userEvent.setup()
+  if (scan === 'first upload') {
+    vi.spyOn(api, 'getSession').mockResolvedValue(scannedBill)
+  } else {
+    mount(scannedBill)
+    await screen.findByRole('button', { name: 'Re-upload photo' })
+  }
   const file = document.querySelector('input[type=file]') as HTMLInputElement
-  await user.upload(file, new File(['fake'], 'receipt.jpg', { type: 'image/jpeg' }))
-  await waitFor(() => expect(extract).toHaveBeenCalledTimes(1))
-  expect(screen.getByRole('button', { name: 'Reading your receipt…' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Uploading…' })).toBeNull()
+  await user.upload(file, receiptPhoto)
+  await screen.findByText('Uploading photo…')
+  const status = screen.getByRole('status', { name: 'Receipt scan' })
+  expect(status.textContent).toContain('Processing receipt')
+  expect(status.textContent).not.toContain('Photo uploaded')
+  expect(file.disabled).toBe(true)
+  expect(extract).not.toHaveBeenCalled()
+
+  await act(async () => { finishUpload() })
+  await screen.findByText('Processing receipt…')
+  expect(screen.getByRole('status', { name: 'Receipt scan' })).toBe(status)
+  expect(status.textContent).toContain('Photo uploaded')
+  expect(status.textContent).toContain('Reading items and prices')
+  expect(status.textContent).not.toContain('Uploading photo')
+  expect(extract).toHaveBeenCalledTimes(1)
   expect((screen.getByLabelText('Item name') as HTMLInputElement).readOnly).toBe(true)
   await user.type(screen.getByLabelText('Item name'), 'Manual')
   await user.click(screen.getByRole('button', { name: 'Add item' }))
   expect(add).not.toHaveBeenCalled()
+
+  await act(async () => { finishScan({ items: [{ name: 'Food', priceCents: 100 }] }) })
+  await screen.findByRole('button', { name: 'Re-upload photo' })
+  expect(screen.queryByText('Processing receipt…')).toBeNull()
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).readOnly).toBe(false)
+})
+
+it('offers another upload without starting processing when upload fails', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, dishes: [], portions: [] })
+  vi.spyOn(api, 'uploadReceipt').mockRejectedValue(new Error('offline'))
+  const extract = vi.spyOn(api, 'extract')
+  const user = mountNew()
+  await user.upload(document.querySelector('input[type=file]') as HTMLInputElement, receiptPhoto)
+  expect((await screen.findByRole('alert')).textContent).toBe('Upload failed. Try again.')
+  expect(extract).not.toHaveBeenCalled()
+  expect(await screen.findByRole('button', { name: /Scan receipt/ })).toBeTruthy()
+})
+
+it.each([422, 429, 503])('confirms the photo was saved on processing error %i', async (code) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
+  vi.spyOn(api, 'getSession').mockResolvedValue({ ...scannedBill, dishes: [] })
+  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
+  vi.spyOn(api, 'extract').mockRejectedValue(new ApiError(code, '10 scans per hour'))
+  const user = mountNew()
+  await user.upload(document.querySelector('input[type=file]') as HTMLInputElement, receiptPhoto)
+  await screen.findByRole('button', { name: 'View receipt photo' })
+  const message = screen.getByRole('alert').textContent
+  expect(message).toContain('Photo uploaded')
+  if (code === 429) expect(message).toContain('10 scans per hour')
+  expect(!!screen.queryByRole('button', { name: 'Re-upload photo' })).toBe(code === 422)
+  expect((screen.getByLabelText('Item name') as HTMLInputElement).readOnly).toBe(false)
 })
 
 it('requires adding or explicitly discarding a draft before scanning', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Trash2, Upload } from 'lucide-react'
+import { Circle, CircleCheck, Loader2, Trash2, Upload } from 'lucide-react'
 import { ApiError, type Dish } from '../lib/api'
 import { formatCents } from '../lib/split'
 import { parseMoney } from '../lib/money'
@@ -8,6 +8,36 @@ import { Button } from '../components/ui/Button'
 import { ReceiptImage } from '../components/ReceiptImage'
 
 export type ReceiptStage = 'idle' | 'uploading' | 'parsing' | 'done' | 'failed'
+
+function ReceiptProgress({ stage }: { stage: ReceiptStage }) {
+  const processing = stage === 'parsing'
+  const spinner = <Loader2 aria-hidden="true" size={16} className="text-primary motion-safe:animate-spin" />
+  return (
+    <div role="status" aria-label="Receipt scan" aria-atomic="true" className="empty:sr-only">
+      {(stage === 'uploading' || processing) && (
+        <ol className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+          <li className="flex items-center gap-2 font-medium" aria-current={processing ? undefined : 'step'}>
+            {processing ? <CircleCheck aria-hidden="true" size={16} className="text-primary" /> : spinner}
+            {processing ? 'Photo uploaded' : 'Uploading photo…'}
+          </li>
+          <li aria-current={processing ? 'step' : undefined}>
+            {processing ? (
+              <>
+                <div className="flex items-center gap-2 font-medium">{spinner} Processing receipt…</div>
+                <p className="mt-0.5 pl-6 text-xs text-foreground-muted">Reading items and prices</p>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-foreground-muted">
+                <Circle aria-hidden="true" size={16} />
+                <span><span className="sr-only">Next step, </span>Processing receipt</span>
+              </div>
+            )}
+          </li>
+        </ol>
+      )}
+    </div>
+  )
+}
 
 export function ReceiptSection({
   hasReceipt,
@@ -51,7 +81,8 @@ export function ReceiptSection({
   const [pendingUpload, setPendingUpload] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
   const [hasDraft, setHasDraft] = useState(!!(initialDraft.name || initialDraft.priceDollars))
-  const busy = pendingUpload || stage === 'uploading' || stage === 'parsing'
+  const scanning = stage === 'uploading' || stage === 'parsing'
+  const busy = pendingUpload || scanning
 
   async function startUpload(file: File) {
     if (busy || hasDraft) return
@@ -92,9 +123,10 @@ export function ReceiptSection({
     <div className="flex flex-col gap-3">
       <input ref={fileInputRef} disabled={busy || hasDraft} type="file" accept="image/*" className="hidden" onChange={handleFile} />
 
-      {loading && !hasReceipt ? (
+      <ReceiptProgress stage={stage} />
+      {!scanning && loading && !hasReceipt ? (
         <div className="loading-box h-12 rounded-lg border border-border" aria-label="Loading receipt" />
-      ) : !hasReceipt && (
+      ) : !scanning && !hasReceipt && (
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
@@ -107,21 +139,15 @@ export function ReceiptSection({
           disabled={busy || hasDraft}
           className={`flex items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-4 text-center text-sm font-medium text-primary disabled:opacity-60 ${isDragOver ? 'border-primary bg-surface-hover' : 'border-border bg-surface'}`}
         >
-          {busy && <Loader2 size={16} className="animate-spin" />}
-          {stage === 'parsing' ? 'Reading your receipt…' : busy ? 'Uploading…' : 'Scan receipt — photo or upload'}
+          Scan receipt — photo or upload
         </button>
       )}
 
-      {hasReceipt && (
+      {!scanning && hasReceipt && (
         <div className="flex items-center gap-3 rounded-lg border border-border bg-surface p-3">
           {receiptUrl && <ReceiptImage src={receiptUrl} size={64} />}
           <div className="flex flex-1 flex-col gap-1">
-            {stage === 'parsing' || pendingUpload || stage === 'uploading' ? (
-              <span className="flex items-center gap-1.5 text-sm text-foreground-muted">
-                <Loader2 size={14} className="animate-spin" />
-                {stage === 'parsing' ? 'Reading your receipt…' : 'Uploading…'}
-              </span>
-            ) : confirmReupload ? (
+            {confirmReupload ? (
               <div className="flex flex-col gap-2 text-sm">
                 <span>Re-uploading replaces all items and clears the split.</span>
                 <div className="flex gap-2">
@@ -143,7 +169,7 @@ export function ReceiptSection({
               <button
                 type="button"
                 onClick={handleReuploadClick}
-                disabled={hasDraft}
+                disabled={busy || hasDraft}
                 className="flex min-h-11 items-center gap-1.5 self-start text-sm font-medium text-primary"
               >
                 <Upload size={16} />
@@ -154,7 +180,7 @@ export function ReceiptSection({
         </div>
       )}
 
-      {error && <p className="text-sm text-danger">{error}</p>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {hasDraft && <p className="text-xs text-foreground-muted">Add or discard the pending item before scanning a receipt.</p>}
 
       <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">

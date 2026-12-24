@@ -29,17 +29,17 @@ const IDLE_RECEIPT_FLOW: ReceiptFlow = { stage: 'idle', error: null, retryable: 
 
 function extractErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 429) {
-    return err.message || 'Scanning is temporarily limited — add items below.'
+    return `Photo uploaded. ${err.message || 'Scanning is temporarily limited'}. Add items below.`
   }
   if (err instanceof ApiError && err.status === 503) {
-    return "Scanning isn't available right now — add items below."
+    return 'Photo uploaded, but scanning is temporarily unavailable. Add items below.'
   }
-  return 'Scanning failed. Your photo is saved — add items below or try another photo.'
+  return "Photo uploaded, but we couldn't read the receipt. Try another photo or add items below."
 }
 
 function uploadErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 503) {
-    return 'Receipt processing is temporarily unavailable. Please try again.'
+    return 'Upload failed. Please try again later.'
   }
   if (err instanceof ApiError && err.message) return err.message
   return 'Upload failed. Try again.'
