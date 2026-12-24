@@ -104,6 +104,8 @@ func NewRouter(s *Server) http.Handler {
 		api.Post("/sessions/{id}/share", s.handleCreateShare)
 		api.Post("/sessions/{id}/share/rotate", s.handleRotateShare)
 		api.Delete("/sessions/{id}/share", s.handleRevokeShare)
+		api.Post("/sessions/{id}/dishes/undo-edit", s.handleUndoDishEdit)
+		api.Post("/sessions/{id}/dishes/restore", s.handleRestoreDish)
 		api.Post("/sessions/{id}/dishes/bulk", s.handleReplaceDishes)
 	})
 

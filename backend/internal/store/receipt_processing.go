@@ -22,7 +22,7 @@ func (s *Store) ApplyExtractedReceipt(ctx context.Context, sessionID, ownerUserI
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM dishes WHERE session_id=$1`, sessionID); err != nil {
+	if err = clearBillItems(ctx, tx, sessionID); err != nil {
 		return err
 	}
 	var subtotal int64

@@ -59,6 +59,33 @@ it('creates bills lazily, edits an existing bill and stays inside the guest link
   for (const [, init] of fetch.mock.calls) expect(init?.credentials).toBe('omit')
 })
 
+it('saves and removes an item using only the guest link', async () => {
+  let dishes = [{ id: 'tea', name: 'Tea', unitPriceCents: 320 }]
+  const writes: string[] = []
+  const fetch = vi.spyOn(window, 'fetch').mockImplementation(async (url, init) => {
+    if (url === prefix) return Response.json({ ...tab, bills: [bill] })
+    if (url === prefix + '/sessions/one') return Response.json({ session: bill, people: [], dishes, portions: [] })
+    if (url !== prefix + '/dishes/tea') throw new Error('Unexpected path')
+    if (init?.method === 'PATCH') dishes[0].name = JSON.parse(String(init.body)).name
+    else if (init?.method === 'DELETE') dishes = []
+    else throw new Error('Unexpected method')
+    writes.push(init.method)
+    return new Response(null, { status: 200, headers: { 'content-length': '0' } })
+  })
+  const user = userEvent.setup()
+  const { hook } = memoryLocation({ path: '/edit/te_invite/bill/one' })
+  render(<Router hook={hook}><App /></Router>)
+  const section = await screen.findByRole('button', { name: /Receipt & items/ })
+  await screen.findByRole('heading', { name: 'Lunch' })
+  if (section.getAttribute('aria-expanded') === 'false') await user.click(section)
+  await user.type(screen.getByLabelText('Name for Tea'), ' pot')
+  await user.click(screen.getByRole('button', { name: 'Remove Tea' }))
+  await waitFor(() => expect(writes).toEqual(['PATCH', 'DELETE']))
+  await waitFor(() => expect(screen.queryByLabelText(/Name for Tea/)).toBeNull())
+  expect(screen.queryByText(/Recently removed|Recent edits|Undo/)).toBeNull()
+  for (const [, init] of fetch.mock.calls) expect(init?.credentials).toBe('omit')
+})
+
 it('uses the edit link for uploads and scans without sending the browser session', async () => {
   const fetch = vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ items: [] }))
   const editor = guestApi('te_invite')

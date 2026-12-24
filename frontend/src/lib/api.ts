@@ -50,7 +50,30 @@ export interface BreakdownResult {
   unassignedDishIds: string[] | null
 }
 
+export interface RemovedDish {
+  deletionId: string
+  dishId: string
+  name: string
+  unitPriceCents: number
+  quantity: number
+  expiresAt: string
+}
+
+export interface DishEdit {
+  editId: string
+  dishId: string
+  name: string
+  unitPriceCents: number
+  previousName: string | null
+  previousUnitPriceCents: number | null
+  expiresAt: string
+}
+
+export type DishChange = RemovedDish | DishEdit
+
 export interface SessionDetail {
+  recentEdits?: DishEdit[]
+  recentlyRemoved?: RemovedDish[]
   session: SessionSummary
   people: Person[]
   dishes: Dish[]
@@ -149,7 +172,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type GuestTabDetail = Pick<TabDetail, 'id' | 'title' | 'notes' | 'revision' | 'bills' | 'billPeople' | 'people' | 'suggestedPeople' | 'totals'>
-type GuestSession = Omit<SessionDetail, 'session'> & {
+type GuestSession = Omit<SessionDetail, 'session' | 'recentEdits' | 'recentlyRemoved'> & {
   session: Pick<SessionSummary, 'id' | 'title' | 'restaurantName' | 'subtotalCents' | 'totalPaidCents' | 'hasReceipt'>
 }
 
@@ -173,7 +196,7 @@ function billEditor<Detail, Created>(prefix: string) {
     addDish: (sessionId: string, dish: { name: string; unitPriceCents: number }) =>
       send<Dish>(`/sessions/${enc(sessionId)}/dishes`, { method: 'POST', body: JSON.stringify(dish) }),
     updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) =>
-      send<void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+      send<{ editId: string } | void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     deleteDish: (dishId: string) => send<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE' }),
 
     upsertPortion: (dishId: string, personId: string, shares: number) =>
@@ -271,6 +294,13 @@ export const api = {
     sessionId: string,
     dishes: { name: string; unitPriceCents: number; source?: string }[],
   ) => request<Dish[]>(`/sessions/${enc(sessionId)}/dishes/bulk`, { method: 'POST', body: JSON.stringify({ dishes }) }),
+
+  undoDishEdit: (sessionId: string, editId: string) =>
+    request<void>(`/sessions/${enc(sessionId)}/dishes/undo-edit`, { method: 'POST', body: JSON.stringify({ editId }) }),
+
+  restoreDish: (sessionId: string, deletionId: string) =>
+    request<void>(`/sessions/${enc(sessionId)}/dishes/restore`, { method: 'POST', body: JSON.stringify({ deletionId }) }),
+
   getBreakdown: (sessionId: string) =>
     request<{ session: SessionSummary; result: BreakdownResult }>(`/sessions/${enc(sessionId)}/breakdown`),
 
