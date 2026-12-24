@@ -1,8 +1,10 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, Copy } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { useActiveOwner } from '../hooks/useActiveOwner'
+import { ApiError } from '../lib/api'
 import { agentGuideURL } from '../lib/agent'
 import { agentTokens, type AgentToken, type IssuedToken, type TokenSettings } from '../lib/agentTokens'
 import { Button } from './ui/Button'
@@ -46,7 +48,7 @@ function GenerateToken({ onIssue, onFailure }: { onIssue: (issued: IssuedToken) 
   const [lifetime, setLifetime] = useState<TokenSettings['lifetime']>('1h')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const instructions = `Read ${agentGuideURL()} and use Share’s HTTP API. You need HTTPS access to GET the guide and POST JSON with bearer headers. Uploading photos also requires reading attachment bytes and sending binary POSTs. Use secure input for my personal token, send it only to open_account, then verify access with list_bills. Never print or save my token.`
+  const instructions = `Read ${agentGuideURL()} and use Share’s HTTP API. You need HTTPS access to GET the guide and POST JSON with bearer headers. Uploading photos also requires reading attachment bytes and sending binary POSTs. If you can make JSON requests but cannot read the photo, give me the one-time file picker link. Use secure input for my personal token, send it only to open_account, then verify access with list_bills. Never print or save my token.`
 
   async function generate() {
     if (pending || !label.trim()) return
@@ -55,17 +57,21 @@ function GenerateToken({ onIssue, onFailure }: { onIssue: (issued: IssuedToken) 
     try {
       const result = await agentTokens.create({ label: label.trim(), lifetime, access, allowDelete })
       if (active()) onIssue(result)
-    } catch {
+    } catch (err) {
       if (!active()) return
-      setError('Could not confirm creation. Check your tokens below before trying again.')
       setPending(false)
+      if (err instanceof ApiError && err.status === 429) {
+        setError('Too many requests. Wait before generating another token. The account limit is 10 tokens per hour.')
+        return
+      }
+      setError('Could not confirm creation. Check your tokens below before trying again.')
       onFailure()
     }
   }
 
   return <form onSubmit={e => { e.preventDefault(); void generate() }}>
     <fieldset disabled={pending} className="flex min-w-0 flex-col gap-3">
-      <p className="text-foreground-muted">Your agent needs HTTPS access to <a className="underline" href={agentGuideURL()} target="_blank" rel="noreferrer">the Share guide</a> and API. To upload photos, it also needs access to file bytes.</p>
+      <p className="text-foreground-muted">Your agent needs HTTPS access to <a className="underline" href={agentGuideURL()} target="_blank" rel="noreferrer">the Share guide</a> and API. For photos, it can upload the file directly or send you a one-time file picker link.</p>
       <CopyValue kind="instructions" value={instructions} />
       <label>Token label
         <input className={field} placeholder="Trip planning" required maxLength={64} value={label} onChange={e => setLabel(e.target.value)} />
@@ -96,6 +102,8 @@ function GenerateToken({ onIssue, onFailure }: { onIssue: (issued: IssuedToken) 
 }
 
 function TokenRow({ token, onRevoke }: { token: AgentToken; onRevoke: () => void }) {
+  const active = useActiveOwner()
+  const name = `${token.label} ending in ${token.lastFour}`
   const [confirming, setConfirming] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
@@ -104,6 +112,9 @@ function TokenRow({ token, onRevoke }: { token: AgentToken; onRevoke: () => void
     setError(false)
     try {
       await agentTokens.revoke(token.id)
+      if (!active()) return
+      setPending(false)
+      setConfirming(false)
       onRevoke()
     } catch {
       setError(true)
@@ -126,18 +137,38 @@ function TokenRow({ token, onRevoke }: { token: AgentToken; onRevoke: () => void
       {error && <p role="alert" className="text-danger">Could not confirm revocation. Please retry.</p>}
       <div className="mt-2 flex gap-2">
         <Button variant="secondary" disabled={pending} onClick={() => setConfirming(false)}>Cancel</Button>
-        <Button variant="destructive" disabled={pending} onClick={() => void revoke()}>Confirm revoke</Button>
+        <Button variant="destructive" aria-label={`Confirm revoke ${name}`} disabled={pending} onClick={() => void revoke()}>Confirm revoke</Button>
       </div>
-    </div> : <Button variant="destructive" className="mt-1" onClick={() => setConfirming(true)}>Revoke</Button>)}
+    </div> : <Button variant="destructive" aria-label={`Revoke ${name}`} className="mt-1" onClick={() => setConfirming(true)}>Revoke</Button>)}
   </li>
 }
 
 export function AgentAccess({ enabled, onBack }: { enabled: boolean; onBack: () => void }) {
   // Only GET metadata may enter the query cache. Keep the one-time response
   // local to this open subview, which unmounts on close or an identity change.
+  const client = useQueryClient()
   const tokens = useQuery({ queryKey: ['agent-tokens'], queryFn: agentTokens.list })
   const [issued, setIssued] = useState<IssuedToken | null>(null)
+  const [announcement, setAnnouncement] = useState('')
+  const issuedHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (issued) issuedHeading.current?.focus()
+  }, [issued])
+  useEffect(() => {
+    // Remove the secret and unmount pending issuance before a bfcache snapshot.
+    const hide = () => flushSync(onBack)
+    window.addEventListener('pagehide', hide)
+    return () => window.removeEventListener('pagehide', hide)
+  }, [onBack])
+
   const refresh = () => { void tokens.refetch() }
+  function revoked(token: AgentToken) {
+    // A successful DELETE is authoritative even if the follow-up GET fails.
+    client.setQueryData<AgentToken[]>(['agent-tokens'], list => list?.map(item =>
+      item.id === token.id ? { ...item, status: 'revoked' } : item))
+    setAnnouncement(`Revoked ${token.label} ending in ${token.lastFour}.`)
+    refresh()
+  }
   return <Drawer.Content className="fixed inset-x-0 bottom-0 mx-auto flex max-h-[90dvh] max-w-md flex-col rounded-t-2xl bg-surface px-5 text-sm">
     <div className="flex shrink-0 items-center gap-2 py-2">
       <Button variant="ghost" className="-ml-3 px-2" onClick={onBack} aria-label="Back to your account"><ChevronLeft aria-hidden="true" /></Button>
@@ -146,7 +177,7 @@ export function AgentAccess({ enabled, onBack }: { enabled: boolean; onBack: () 
     <div key={issued ? "secret" : "settings"} className="min-h-0 overflow-y-auto pb-8">
       <Drawer.Description className="mb-4 text-foreground-muted">Tokens keep working after logout until they expire or you revoke them.</Drawer.Description>
       {issued ? <div className="space-y-3">
-        <h3 className="font-semibold">Copy your token now</h3>
+        <h3 ref={issuedHeading} tabIndex={-1} className="font-semibold">Copy your token now</h3>
         <p>Share shows this token only once. Anyone with it has the selected access until {date(issued.metadata.expiresAt)} or revocation.</p>
         <CopyValue kind="token" value={issued.token} />
         <p>{Date.parse(issued.metadata.expiresAt) - Date.parse(issued.metadata.createdAt) > 3600000
@@ -158,10 +189,11 @@ export function AgentAccess({ enabled, onBack }: { enabled: boolean; onBack: () 
         {enabled ? <GenerateToken onIssue={value => { setIssued(value); refresh() }} onFailure={refresh} />
           : <p>Agent access is disabled. You can still revoke existing tokens.</p>}
         <h3 className="mb-2 mt-5 font-semibold">Your tokens</h3>
+        <p role="status" className="text-sm text-foreground-muted">{announcement}</p>
         {tokens.isPending && <p>Loading tokens…</p>}
         {tokens.isError && <p role="alert">Could not refresh tokens. <Button variant="ghost" onClick={refresh}>Retry</Button></p>}
         {tokens.data?.length === 0 && <p className="text-foreground-muted">No tokens yet.</p>}
-        <ul className="space-y-2">{tokens.data?.map(token => <TokenRow key={token.id} token={token} onRevoke={refresh} />)}</ul>
+        <ul className="space-y-2">{tokens.data?.map(token => <TokenRow key={token.id} token={token} onRevoke={() => revoked(token)} />)}</ul>
       </>}
     </div>
   </Drawer.Content>

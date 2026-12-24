@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
+import { identityGeneration } from '../lib/identity'
+import { Root } from '../Root'
 import { agentTokens, type IssuedToken } from '../lib/agentTokens'
 import { ProfileDrawer } from './ProfileDrawer'
 
@@ -11,6 +13,7 @@ const state = vi.hoisted(() => ({
   me: { agentEnabled: true, email: null, hasEmail: false, hasPasskey: false, passkeysEnabled: false, emailLinksEnabled: false },
   reset: vi.fn(), setStage: vi.fn(), invalidate: vi.fn().mockResolvedValue(undefined),
 }))
+vi.mock('../App', () => ({ default: () => <ProfileDrawer open onOpenChange={vi.fn()} /> }))
 vi.mock('../auth/useMe', () => ({ useMe: () => ({ data: state.me }), useInvalidateMe: () => state.invalidate }))
 vi.mock('../auth/useAuthActions', () => ({ useAuthActions: () => ({
   stage: 'idle', reset: state.reset, setStage: state.setStage, passkeysSupported: false, busy: null,
@@ -27,11 +30,12 @@ vi.mock('vaul', () => ({ Drawer: {
   Description: ({ children }: { children: ReactNode }) => <p>{children}</p>,
 } }))
 
+afterEach(() => vi.unstubAllGlobals())
 beforeEach(() => {
   Object.assign(state.me, { hasEmail: false, hasPasskey: false, passkeysEnabled: false, emailLinksEnabled: false, agentEnabled: true })
 })
 function mount() {
-  const client = new QueryClient()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><ProfileDrawer open onOpenChange={vi.fn()} /></QueryClientProvider>)
   return userEvent.setup()
 }
@@ -112,15 +116,17 @@ it('copies instructions separately, offers a selectable one-time token and clear
   const instructions = await navigator.clipboard.readText()
   expect(instructions).toContain(window.location.origin + '/agent.md')
   expect(instructions).toContain('list_bills')
+  expect(instructions).toContain('one-time file picker link')
   expect(instructions).not.toContain(issued.token)
   await user.type(screen.getByLabelText('Token label'), 'Trip')
   await user.click(screen.getByText('Generate token'))
   expect(create).toHaveBeenCalledWith({ label: 'Trip', access: 'manage', lifetime: '1h', allowDelete: false })
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Copy your token now' }))
   vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'))
   await user.click(screen.getByText('Copy token'))
   expect(screen.getByRole('status').textContent).toContain('copy it manually')
   expect(screen.getByDisplayValue(issued.token)).toBeTruthy()
-  expect(client.getMutationCache().getAll()).toHaveLength(0)
+  expect(JSON.stringify(client.getMutationCache().getAll().map(mutation => mutation.state))).not.toContain(issued.token)
   expect(JSON.stringify(client.getQueriesData({}))).not.toContain(issued.token)
   rerender(drawer(false))
   rerender(drawer(true))
@@ -154,10 +160,10 @@ it('keeps confirmed revocation available for passkey accounts while agents are d
   await user.click(screen.getByText('Agent access'))
   expect(screen.queryByText('Generate token')).toBeNull()
   expect(screen.queryByText('Copy instructions')).toBeNull()
-  await user.click(await screen.findByText('Revoke'))
+  await user.click(await screen.findByRole('button', { name: 'Revoke Trip ending in nary' }))
   expect(revoke).not.toHaveBeenCalled()
   list.mockResolvedValue([{ ...issued.metadata, status: 'revoked' }])
-  await user.click(screen.getByText('Confirm revoke'))
+  await user.click(screen.getByRole('button', { name: 'Confirm revoke Trip ending in nary' }))
   expect(revoke).toHaveBeenCalledWith(issued.metadata.id)
   expect(await screen.findByText('revoked')).toBeTruthy()
 })
@@ -178,4 +184,61 @@ it('discards a late issuance after leaving Agent access and logging out', async 
   await user.click(screen.getByText('Agent access'))
   await act(async () => { resolve(issued) })
   expect(screen.queryByDisplayValue(issued.token)).toBeNull()
+})
+
+it('announces successful revocation even if refreshing the token list fails', async () => {
+  state.me.hasEmail = true
+  state.me.agentEnabled = false
+  const other = { ...issued.metadata, id: 'other-id', lastFour: 'abcd' }
+  const list = vi.spyOn(agentTokens, 'list').mockResolvedValue([issued.metadata, other])
+  vi.spyOn(agentTokens, 'revoke').mockResolvedValue(undefined)
+  const user = mount()
+  await user.click(screen.getByText('Agent access'))
+  await user.click(await screen.findByRole('button', { name: 'Revoke Trip ending in nary' }))
+  list.mockRejectedValue(new Error('offline'))
+  await user.click(screen.getByRole('button', { name: 'Confirm revoke Trip ending in nary' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh')
+  expect(screen.getByRole('status').textContent).toBe('Revoked Trip ending in nary.')
+  expect(screen.getByText('revoked')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /revoke Trip ending in nary/i })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Revoke Trip ending in abcd' })).toBeTruthy()
+})
+
+it('distinguishes rate limiting from a lost issuance response', async () => {
+  state.me.hasEmail = true
+  vi.spyOn(agentTokens, 'list').mockResolvedValue([])
+  vi.spyOn(agentTokens, 'create').mockRejectedValue(new ApiError(429, 'too many requests'))
+  const user = mount()
+  await user.click(screen.getByText('Agent access'))
+  await user.type(screen.getByLabelText('Token label'), 'Trip')
+  await user.click(screen.getByText('Generate token'))
+  expect(screen.getByRole('alert').textContent).toContain('10 tokens per hour')
+})
+
+it.each(['pagehide', 'other tab'])('clears displayed and pending secrets on %s', async event => {
+  state.me.hasEmail = true
+  vi.stubGlobal('BroadcastChannel', undefined)
+  vi.spyOn(agentTokens, 'list').mockResolvedValue([])
+  let resolve!: (value: IssuedToken) => void
+  const pending = new Promise<IssuedToken>(finish => { resolve = finish })
+  vi.spyOn(agentTokens, 'create').mockResolvedValueOnce(issued).mockReturnValueOnce(pending)
+  const user = userEvent.setup()
+  render(<Root />)
+  for (const displayed of [true, false]) {
+    await user.click(screen.getByText('Agent access'))
+    await user.type(screen.getByLabelText('Token label'), 'Trip')
+    await user.click(screen.getByText('Generate token'))
+    if (displayed) expect(screen.getByDisplayValue(issued.token)).toBeTruthy()
+    else expect(screen.getByText('Generating…')).toBeTruthy()
+    const generation = identityGeneration()
+    act(() => {
+      if (event === 'pagehide') window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      else window.dispatchEvent(new StorageEvent('storage', { key: 'share:identity-changed', newValue: 'changed' }))
+    })
+    if (event === 'other tab') expect(identityGeneration()).toBe(generation + 1)
+    if (!displayed) await act(async () => { resolve(issued) })
+    expect(screen.queryByDisplayValue(issued.token)).toBeNull()
+    expect(screen.queryByText('Generating…')).toBeNull()
+    expect(screen.getByText('Your account')).toBeTruthy()
+  }
 })
