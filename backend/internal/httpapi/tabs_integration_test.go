@@ -167,6 +167,104 @@ func TestTabsAPI(t *testing.T) {
 	if d.Totals.Mapped != 101 || d.Totals.Pending != 0 || d.People[0].Owed != 51 {
 		t.Fatalf("mapped: %+v", d)
 	}
+	t.Run("payers and repayments", func(t *testing.T) {
+		var tab tabDetail
+		read := func(rec *httptest.ResponseRecorder) {
+			t.Helper()
+			tab = tabDetail{}
+			if err := json.Unmarshal(rec.Body.Bytes(), &tab); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read(call("POST", "/api/tabs", ownerToken, map[string]any{"title": "Payments", "billIds": bills[:2]}, 201))
+		url := "/api/tabs/" + tab.ID
+		read(call("PUT", url+"/people", ownerToken, map[string]any{"revision": tab.Revision, "people": tab.Suggestions}, 200))
+		alice, bob := tab.People[0].ID, tab.People[1].ID
+		patch := func(key string, value any, status int) {
+			t.Helper()
+			result := call("PATCH", url, ownerToken, map[string]any{"revision": tab.Revision, key: value}, status)
+			if status == 200 {
+				read(result)
+			}
+		}
+		payer := func(bill, person string) map[string]string {
+			return map[string]string{"billId": bill, "personId": person}
+		}
+		patch("payer", payer(bills[2], alice), 400)
+		patch("payer", payer(bills[0], d.People[0].ID), 400)
+		patch("payer", payer(bills[0], alice), 200)
+		if tab.People[0].Balance != nil || len(tab.Payments) != 0 {
+			t.Fatal("incomplete Tab has balances or payments")
+		}
+		patch("billIds", bills[:1], 200)
+		check := func(want int64) {
+			t.Helper()
+			if tab.People[0].Balance == nil || *tab.People[0].Balance != want || *tab.People[1].Balance != -want || tab.People[0].Owed != 51 || tab.Totals.Known != 101 {
+				t.Fatalf("wrong balance or gross share: %+v", tab)
+			}
+		}
+		check(50)
+		patch("payment", tabPaymentInput{alice, alice, 10}, 400)
+		patch("payment", tabPaymentInput{bob, alice, 0}, 400)
+		patch("payment", tabPaymentInput{bob, alice, -1}, 400)
+		patch("payment", tabPaymentInput{bob, d.People[0].ID, 10}, 400)
+		part := tabPaymentInput{bob, alice, 19}
+		request := map[string]any{"revision": tab.Revision, "payment": part}
+		call("PATCH", url, otherToken, request, 404)
+		patch("payment", part, 200)
+		call("PATCH", url, ownerToken, request, 409)
+		read(call("GET", url, ownerToken, nil, 200))
+		check(31)
+		if len(tab.Payments) != 1 || tab.Payments[0].tabPaymentInput != part || tab.Payments[0].Created.IsZero() {
+			t.Fatal(tab.Payments)
+		}
+		var link struct {
+			Token string `json:"viewToken"`
+		}
+		if err := json.Unmarshal(call("POST", url+"/share", ownerToken, nil, 200).Body.Bytes(), &link); err != nil {
+			t.Fatal(err)
+		}
+		public := call("GET", "/api/tab-view/"+link.Token, "", nil, 200).Body.String()
+		for _, private := range []string{alice, bob, bills[0], tab.Payments[0].ID, "payments", "payerId", "fromId", "toId"} {
+			if strings.Contains(public, private) {
+				t.Fatalf("public leak: %s", public)
+			}
+		}
+		if !strings.Contains(public, `"payerName":"Alice"`) || !strings.Contains(public, `"balanceCents":31`) {
+			t.Fatal(public)
+		}
+		var guestLink struct {
+			URL string `json:"editUrl"`
+		}
+		if err := json.Unmarshal(call("POST", url+"/edit-link", ownerToken, nil, 200).Body.Bytes(), &guestLink); err != nil {
+			t.Fatal(err)
+		}
+		guestPath := "/api/tab-edit/" + strings.TrimPrefix(guestLink.URL, cfg.PublicBaseURL+"/edit/")
+		guest := call("GET", guestPath, "", nil, 200).Body.String()
+		if strings.Contains(guest, `"payments"`) || strings.Contains(guest, tab.Payments[0].ID) || !strings.Contains(guest, `"balanceCents":31`) {
+			t.Fatal("guest payment projection", guest)
+		}
+		for key, value := range map[string]any{"payment": part, "payer": payer(bills[0], bob), "removePaymentId": tab.Payments[0].ID} {
+			call("PATCH", guestPath, "", map[string]any{"revision": tab.Revision, key: value}, 400)
+		}
+		patch("payment", tabPaymentInput{bob, alice, 31}, 200)
+		check(0)
+		patch("removePaymentId", tab.Payments[0].ID, 200)
+		check(31)
+		patch("payer", payer(bills[0], ""), 200)
+		if tab.Bills[0].PayerID != nil || tab.People[0].Balance != nil {
+			t.Fatal("payer not cleared")
+		}
+		patch("payer", payer(bills[0], bob), 200)
+		check(-70)
+		call("PUT", url+"/people", ownerToken, map[string]any{"revision": tab.Revision, "people": []any{map[string]any{"id": alice, "name": "Alice", "personIds": people[:2]}}}, 422)
+		patch("billIds", []string{}, 200)
+		read(call("PUT", url+"/people", ownerToken, map[string]any{"revision": tab.Revision, "people": []any{}}, 200))
+		if len(tab.People) != 2 || len(tab.Payments) != 1 {
+			t.Fatal("lost payment after removing bills")
+		}
+		call("DELETE", url, ownerToken, nil, 204)
+	})
 	// Explicitly grouping two people from one bill combines its contribution.
 	mappedID := d.People[0].ID
 	rec = call("PUT", path+"/people", ownerToken, map[string]any{"revision": d.Revision, "people": []any{map[string]any{"id": mappedID, "name": "Combined", "personIds": people[:]}}}, 200)

@@ -85,7 +85,14 @@ export interface TabTotals {
   pendingCents: number; allocationGapCents: number; missingTotalCount: number
   unassignedDishCount: number; pendingPeopleCount: number; complete: boolean
 }
+export type TabPaymentInput = { fromId: string; toId: string; amountCents: number }
+export type TabPaymentChange = { revision: string } & (
+  | { payer: { billId: string; personId: string } }
+  | { payment: TabPaymentInput }
+  | { removePaymentId: string }
+)
 export interface TabBill {
+  payerId: string | null
   id: string; title: string; billDate: string | null; subtotalCents: number; totalPaidCents: number | null
   allocatedCents: number; allocationGapCents: number; unassignedDishCount: number; missingTotal: boolean
 }
@@ -93,14 +100,15 @@ export interface TabListItem { id: string; title: string; billCount: number; cre
 export interface TabDetail {
   id: string; title: string; notes: string | null; revision: string; createdAt: string; updatedAt: string
   shareLinkExists: boolean; shareUrl: string | null; editUrl?: string; bills: TabBill[]
-  people: { id: string; name: string; owedCents: number; contributions: { billId: string; owedCents: number }[] }[]
+  payments: (TabPaymentInput & { id: string; createdAt: string })[]
+  people: { id: string; name: string; balanceCents: number | null; owedCents: number; contributions: { billId: string; owedCents: number }[] }[]
   billPeople: { id: string; billId: string; name: string; tabPersonId: string | null; owedCents: number }[]
   suggestedPeople: { name: string; personIds: string[] }[]; totals: TabTotals
 }
 export interface PublicTabView {
   title: string; notes: string | null; totals: TabTotals
-  bills: (Omit<TabBill, 'id'> & { key: string; receiptKey: string | null })[]
-  people: { key: string; name: string; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
+  bills: (Omit<TabBill, 'id' | 'payerId'> & { key: string; receiptKey: string | null; payerName: string | null })[]
+  people: { key: string; name: string; balanceCents?: number | null; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
 }
 export type TabGroup = { id?: string; name: string; personIds: string[] }
 type ShareResponse = { viewToken: string | null; shareUrl: string | null; shareLinkExists: boolean; shareLinkAvailable: boolean }
@@ -257,7 +265,7 @@ export const api = {
   getTabs: () => request<TabListItem[]>('/me/tabs'),
   getTab: (id: string) => request<TabDetail>(`/tabs/${enc(id)}`),
   createTab: (title: string, billIds: string[]) => request<TabDetail>('/tabs', { method: 'POST', body: JSON.stringify({ title, billIds }) }),
-  updateTab: (id: string, patch: { revision: string; title?: string; notes?: string; billIds?: string[] }) => request<TabDetail>(`/tabs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  updateTab: (id: string, patch: TabPaymentChange | { revision: string; title?: string; notes?: string; billIds?: string[] }) => request<TabDetail>(`/tabs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   saveTabPeople: (id: string, revision: string, people: TabGroup[]) => request<TabDetail>(`/tabs/${enc(id)}/people`, { method: 'PUT', body: JSON.stringify({ revision, people }) }),
   resolveTabPerson: (id: string, input: { revision: string; personId: string; tabPersonId?: string; name?: string }) =>
     request<TabDetail>(`/tabs/${enc(id)}/people/resolve`, { method: 'POST', body: JSON.stringify(input) }),

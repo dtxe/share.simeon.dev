@@ -97,12 +97,19 @@ func TestEmailSchemaUpgradeToDurableBillsAndTabs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	apply("0017_remove_bill_expiry.up.sql")
-	apply("0018_tabs.up.sql")
-	check()
-	apply("0018_tabs.down.sql")
-	apply("0017_remove_bill_expiry.down.sql")
-	apply("0017_remove_bill_expiry.up.sql")
-	apply("0018_tabs.up.sql")
-	check()
+	upgrade := func() {
+		for _, entry := range entries {
+			if name := entry.Name(); name >= "0017_" && strings.HasSuffix(name, ".up.sql") {
+				apply(name)
+			}
+		}
+		check()
+	}
+	upgrade()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if name := entries[i].Name(); name >= "0017_" && strings.HasSuffix(name, ".down.sql") {
+			apply(name)
+		}
+	}
+	upgrade()
 }

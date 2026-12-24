@@ -1,7 +1,7 @@
 import type { TabBill } from '../../lib/api'
 import { formatCents } from '../../lib/split.ts'
 
-export type DisplayBill = Omit<TabBill, 'id'> & { id?: string; key?: string }
+export type DisplayBill = Omit<TabBill, 'id' | 'payerId'> & { id?: string; key?: string }
 export type BillIssue = {
   kind: 'total' | 'items' | 'difference'
   badge: string

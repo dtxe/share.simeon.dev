@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Section } from '../../components/ui/Section'
 import { api, ApiError } from '../../lib/api'
-import { BillStatus, PersonMoney, TabCalculationDetails, TabPersonCard, TabTotalsCard } from './TabCommon'
+import { BalanceList, BillStatus, PersonMoney, TabCalculationDetails, TabPersonCard, TabTotalsCard } from './TabCommon'
 import { billIssues, knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
 import { card } from './tabStyles'
 
@@ -27,7 +27,8 @@ export function PublicTab({ token }: { token: string }) {
     {query.isRefetchError && <div role="alert" className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm"><p>Could not refresh. Showing the last amounts we could retrieve.</p><Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button></div>}
     {tab.bills.length === 0 ? <section className={`${card} space-y-2`}><h2 className="font-semibold">No bills in this Tab yet</h2></section> : <>
       <TabTotalsCard totals={tab.totals} bills={tab.bills} />
-      <h2 className="font-semibold">People</h2>
+      {tab.people[0]?.balanceCents != null && <section className={card}><BalanceList people={tab.people} /></section>}
+      <h2 className="font-semibold">People’s shares</h2>
       {tab.people.length === 0 && <p className="text-sm text-foreground-muted">The sender has not added people to these bills yet.</p>}
       {tab.people.map(person => {
         const personBills = person.contributions.flatMap(line => tab.bills.filter(bill => bill.key === line.billKey))
@@ -45,7 +46,7 @@ export function PublicTab({ token }: { token: string }) {
       })}
       <hr className="border-border" />
       <Section title="Bills" summary={<Badge>{plural(tab.bills.length, 'bill')}</Badge>} open={billsOpen} onToggle={() => setBillsExpanded(!billsOpen)}>
-        <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.key} bill={bill} owner={false} receiptUrl={bill.receiptKey ? api.publicTabReceiptUrl(token, bill.receiptKey) : undefined} />)}</div>
+        <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.key} bill={bill} owner={false} receiptUrl={bill.receiptKey ? api.publicTabReceiptUrl(token, bill.receiptKey) : undefined}>{bill.payerName && <p className="break-words text-sm text-primary">Paid by {bill.payerName}</p>}</BillStatus>)}</div>
       </Section>
       <TabCalculationDetails totals={tab.totals} />
     </>}

@@ -7,8 +7,8 @@ import * as presentation from '../src/screens/tabs/tabPresentation.ts'
 
 type Element = { type: string | ((props: any) => any); props: Record<string, any> }
 const fixture = {
-  id: 'tab-a', title: 'Weekend', notes: null, revision: 'r1', createdAt: '', updatedAt: '', shareLinkExists: false, shareUrl: null,
-  bills: [{ id: 'b1', title: 'Dinner', billDate: null, subtotalCents: 1000, totalPaidCents: 1100, allocatedCents: 1100, allocationGapCents: 0, unassignedDishCount: 0, missingTotal: false }],
+  id: 'tab-a', title: 'Weekend', notes: null, revision: 'r1', createdAt: '', updatedAt: '', shareLinkExists: false, shareUrl: null, payments: [],
+  bills: [{ id: 'b1', title: 'Dinner', payerId: null, billDate: null, subtotalCents: 1000, totalPaidCents: 1100, allocatedCents: 1100, allocationGapCents: 0, unassignedDishCount: 0, missingTotal: false }],
   people: [], billPeople: [], suggestedPeople: [],
   totals: { subtotalCents: 1000, knownTotalPaidCents: 1100, allocatedCents: 1100, mappedCents: 1100, pendingCents: 0, allocationGapCents: 0, missingTotalCount: 0, unassignedDishCount: 0, pendingPeopleCount: 0, complete: true },
 }

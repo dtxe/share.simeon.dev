@@ -6,9 +6,9 @@ import type { TabDetail } from '../src/lib/api.ts'
 
 const fixture: TabDetail = {
   id: 'tab', title: 'Fixture', notes: null, revision: 'r1', createdAt: '2026-11-10', updatedAt: '2026-11-10',
-  shareLinkExists: false, shareUrl: null, bills: [],
+  shareLinkExists: false, shareUrl: null, payments: [], bills: [],
   totals: { subtotalCents: 0, knownTotalPaidCents: 0, allocatedCents: 0, mappedCents: 0, pendingCents: 0, allocationGapCents: 0, missingTotalCount: 0, unassignedDishCount: 0, pendingPeopleCount: 0, complete: false },
-  people: [{ id: 'canonical', name: 'Sam', owedCents: 0, contributions: [] }],
+  people: [{ id: 'canonical', name: 'Sam', balanceCents: null, owedCents: 0, contributions: [] }],
   billPeople: [
     { id: 'a', billId: '1', name: 'Sam', tabPersonId: 'canonical', owedCents: 1 },
     { id: 'b', billId: '2', name: 'Sam', tabPersonId: null, owedCents: 2 },

@@ -199,8 +199,8 @@ it('waits for total saves and invalidates cached server breakdowns before review
 
 it('keeps Tab context and waits for draft saves and refreshed source data before returning', async () => {
   const tab: TabDetail = {
-    id: '11111111-1111-4111-8111-111111111111', title: 'Weekend', notes: null, revision: 'r1', createdAt: '', updatedAt: '', shareLinkExists: false, shareUrl: null,
-    bills: [{ id: 'test', title: 'Example', billDate: null, subtotalCents: 100, totalPaidCents: 100, allocatedCents: 100, allocationGapCents: 0, unassignedDishCount: 0, missingTotal: false }],
+    id: '11111111-1111-4111-8111-111111111111', title: 'Weekend', notes: null, revision: 'r1', createdAt: '', updatedAt: '', shareLinkExists: false, shareUrl: null, payments: [],
+    bills: [{ id: 'test', title: 'Example', payerId: null, billDate: null, subtotalCents: 100, totalPaidCents: 100, allocatedCents: 100, allocationGapCents: 0, unassignedDishCount: 0, missingTotal: false }],
     people: [], billPeople: [], suggestedPeople: [],
     totals: { subtotalCents: 100, knownTotalPaidCents: 100, allocatedCents: 100, mappedCents: 100, pendingCents: 0, allocationGapCents: 0, missingTotalCount: 0, unassignedDishCount: 0, pendingPeopleCount: 0, complete: true },
   }

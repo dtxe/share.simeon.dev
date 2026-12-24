@@ -6,7 +6,7 @@ import { AppHeader } from '../../components/AppHeader'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
-import { api, ApiError, guestApi, type GuestTabDetail } from '../../lib/api'
+import { api, ApiError, guestApi, type GuestTabDetail, type TabDetail } from '../../lib/api'
 import { formatCents } from '../../lib/split'
 import { initialGroups, movePerson, rosterDisposition, sameNameConfirmedGroups } from './tabLogic'
 import { LoadingError } from './TabCommon'
@@ -18,7 +18,7 @@ export function TabPeople({ id }: { id: string }) {
   return <PeopleEditor key={id} id={id} initialTab={query.data} />
 }
 
-export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initialTab: GuestTabDetail; guestToken?: string }) {
+export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initialTab: GuestTabDetail | TabDetail; guestToken?: string }) {
   const back = guestToken ? '/' : `/tab/${id}`
   const [, navigate] = useLocation()
   const search = useSearch()
@@ -58,6 +58,10 @@ export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initi
   }, [focusPerson, snapshot])
   const pendingQuestions = snapshot.billPeople.filter(person => !person.tabPersonId && !separateDecisions.includes(person.id) && groups.some(group => group.origin !== 'confirmed' && group.personIds.includes(person.id)) && sameNameConfirmedGroups(groups, person.name).length > 0)
   const change = () => { setDirty(true); setTouched(true) }
+  const paymentPeople = new Set([
+    ...snapshot.bills.map(bill => bill.payerId),
+    ...('payments' in snapshot ? snapshot.payments.flatMap(payment => [payment.fromId, payment.toId]) : []),
+  ])
   const hasPeople = groups.some(group => group.personIds.length > 0)
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 pb-28">
     {!guestToken && <AppHeader />}
@@ -84,7 +88,9 @@ export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initi
             {question && <div className="mt-2 space-y-2"><p>Is {person.name} on {bill?.title ?? 'this bill'} the same person as someone already on this Tab?</p>{sameNameConfirmedGroups(groups, person.name).map(target => <Button key={target} disabled={save.isPending} variant="secondary" onClick={() => { setGroups(movePerson(groups, personId, person.name, target)); change() }}>Add to {groups[target].name} · {groups[target].personIds.map(sourceId => { const source = snapshot.billPeople.find(item => item.id === sourceId); return snapshot.bills.find(item => item.id === source?.billId)?.title }).filter(Boolean).join(', ')}</Button>)}<Button disabled={save.isPending} variant="secondary" onClick={() => { setSeparateDecisions([...separateDecisions, personId]); change() }}>Keep separate</Button></div>}
           </div>
         })}
-        {groups.filter(item => item.personIds.length).length > 1 && <>
+        {groups.filter(item => item.personIds.length).length > 1 && (group.id && paymentPeople.has(group.id)
+          ? <p className="text-xs text-foreground-muted">This person has payment records. Keep this entry when combining people so those records stay with {group.name}.</p>
+          : <>
           <Button disabled={save.isPending} variant="secondary" onClick={() => { setCombining(combining === key ? null : key); setCombineTarget(null) }}>Combine with…</Button>
           {combining === key && <fieldset disabled={save.isPending} className="space-y-2 rounded-lg border border-border p-3">
             <legend className="px-1 text-sm font-medium">Who should these bill entries belong to?</legend>
@@ -94,7 +100,7 @@ export function PeopleEditor({ id, initialTab, guestToken }: { id: string; initi
             </label>)}
             <div className="flex gap-2"><Button variant="secondary" onClick={() => setCombining(null)}>Cancel</Button><Button disabled={combineTarget === null} onClick={() => { let next = groups; for (const personId of group.personIds) next = movePerson(next, personId, group.name, combineTarget!); setGroups(next); setCombining(null); change() }}>Combine people</Button></div>
           </fieldset>}
-        </>}
+        </>)}
       </section>
     })}
     {save.isError && <div role="alert" className="text-warning">{save.error instanceof ApiError && save.error.status === 409 ? 'This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster.' : errorText(save.error)}</div>}

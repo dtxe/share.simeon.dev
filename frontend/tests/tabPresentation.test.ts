@@ -4,7 +4,7 @@ import { billFixHref, billIssues, knownPersonAmount, personHasOpenAmounts, plura
 import { readTabContext } from '../src/lib/tabContext.ts'
 import type { TabBill } from '../src/lib/api.ts'
 
-const bill: TabBill = { id: 'b1', title: 'Dinner', billDate: null, subtotalCents: 14000, totalPaidCents: 15400, allocatedCents: 13200, allocationGapCents: 2200, unassignedDishCount: 1, missingTotal: false }
+const bill: TabBill = { id: 'b1', title: 'Dinner', payerId: null, billDate: null, subtotalCents: 14000, totalPaidCents: 15400, allocatedCents: 13200, allocationGapCents: 2200, unassignedDishCount: 1, missingTotal: false }
 
 test('unassigned money explains impact and offers one specific action without duplicating the residual', () => {
   const issues = billIssues(bill)
