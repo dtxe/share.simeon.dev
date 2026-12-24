@@ -31,6 +31,11 @@ Running log of decisions that aren't obvious from the code. Full original plan: 
 - Go **1.26.12** is pinned in `.mise.toml`, `backend/go.mod` and all three Go image builders. Keeping the builds and vulnerability checks on the same supported patch release makes standard library findings comparable. Backend development uses Air on host port `8081`.
 - **docker compose** services: postgres, redis, backend, frontend. OTP email always uses a configured real SMTP relay; no local SMTP catcher is part of the stack.
 
+## GitHub Actions
+- Direct pushes to `main` and pull requests run only Gitleaks. Image scanning is disabled.
+- **Actions → Tests → Run workflow** runs frontend tests, build and lint, plus Go vet and race tests with disposable Postgres and Redis. The PDF renderer integration test still needs a separate hardened renderer and `DOCUMENT_RENDERER_TEST_URL`.
+- **Dependency vulnerabilities** runs every Monday at 09:17 UTC or on demand. It checks Go call paths with `govulncheck` and the frontend lockfile with `pnpm audit --audit-level high`. Dependabot alerts and update PRs operate independently.
+
 ## Identity: anonymous by default, email/passkey as optional upgrades
 Went through several rounds of direction before landing here — earlier sketches (bearer edit/view token pair, then client-id header, then mandatory OTP+passkey login) are all superseded.
 
