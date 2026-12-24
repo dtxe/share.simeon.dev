@@ -1,24 +1,44 @@
-# Manage Share receipts and Tabs from an agent
+# Direct HTTP access to Share receipts and Tabs
 
-**Proposed.** Configure a fixed server URL with no MCP authentication.
-The first tool call supplies access to Share. Both paths use the same receipt
-pipeline, bill editor and split engine. Keep the browser editor usable alongside
-the agent.
+**Implemented behind `AGENT_ENABLED` (off by default).** The full flow requires permission to read attachment bytes,
+fetch a guide and POST JSON and binary data over HTTPS with bearer headers.
+No connector, MCP server, plugin install or client SDK is required. Keep the browser
+editor available throughout. The host compatibility assessment below is based on published documentation.
+Live provider tests remain on the rollout checklist.
 
-| Use case | Connector URL | What the user provides |
+## Starting from chat
+
+Under **Share Tab → Can edit**, offer **Copy for an agent** alongside the
+existing **Copy link**. Copy a short prompt with the public instructions
+URL, the existing edit link and a place to specify the split.
+
+> Read https://share.simeon.dev/agent.md and use Share’s HTTP API to add
+> the attached receipts to this Tab. Split lunch evenly between Jo and
+> Sam. Edit link [the Tab’s Can edit link]
+
+Serve the [agent guide](../../backend/internal/httpapi/agent.md) at `GET /agent.md` as static
+Markdown, with no JavaScript, authentication, session creation or user
+data. Publish it with the endpoints, including the operation reference.
+Render the guide for the configured public origin when serving it, including
+the example code, picker, browser URL and copy text. The embedded guide shows
+production. Staging must use its own origin throughout. Serve it via Caddy
+with an exact match before the SPA fallback. Return Markdown when enabled and a real
+404 when disabled. Gate the copy actions and discovery links together.
+Link to the guide in the guest editor and share drawer. A plain pasted edit URL should still
+work through the browser. Automatic discovery of a sibling Markdown file
+is not guaranteed, so include the guide URL in **Copy for an agent**.
+
+| Starting point | First request | Scope |
 | --- | --- | --- |
-| Edit one shared Tab | `https://share.simeon.dev/api/mcp` | Paste a **Can edit** link into chat for `open_tab({editUrl})`. No Share sign-in required |
-| Manage my own receipts and Tabs | `https://share.simeon.dev/api/mcp/owner` | Generate a token while signed in and pass it once to `open_account({token})` |
+| Tab edit link | `POST /api/agent/v1/open_tab` with `{"editUrl":"<link>"}` | Existing guest rights for exactly one Tab |
+| Personal token | `POST /api/agent/v1/open_account` with `{}` and `Authorization: Bearer <personal token>` | The signed-in owner's bills and Tabs within the selected permissions |
 
-Use distinct connector names **Share Tab** and **My Share**. If both are
-configured, a pasted link always selects Share Tab. Never retry a denied
-guest action with the owner's credentials.
-
-Both servers allow initialization and tool discovery without a credential.
-Discovery returns static schemas only. Every data operation requires its
-own explicit `tabRef` or `accountRef`. No secret goes in the MCP endpoint
-path, query string or connector configuration. The binary upload ticket is
-separate from MCP access.
+A task specifying an edit link uses guest access even when owner access
+is available. Never retry a denied guest action with owner credentials.
+A browser-only agent uses the normal Share editor, including its sign-in
+flow for owners. An agent limited to reading pages cannot submit edits.
+If no permitted channel can write, return a proposed split and say what
+remains unsaved.
 
 ## Shared Tab example
 
@@ -36,12 +56,11 @@ summary, with no upload or scan.
 ### Normal call sequence
 
 1. Call `open_tab` once. Read the existing people, bills and pending work.
-2. Per photo, call `upload_receipt_file`, or use `begin_receipt_upload`
-   followed by a binary PUT. Check the staged result for duplicate matches.
-   Pass the resulting `uploadId` to `attach_receipt` with no existing
-   destination for a new bill. Before attaching, name the Tab
-   and explain photo visibility once for the batch. Track each photo by its
-   own IDs.
+2. For each attachment, call `begin_receipt_upload`, POST the raw bytes
+   with its single-use ticket, then check `get_receipt_status` for matches.
+   Pass the resulting `uploadId` to `attach_receipt`. Before attaching,
+   name the Tab and explain photo visibility once for the batch. Track each
+   photo by its own IDs.
 3. Poll `get_receipt_status` with the returned `scanId`. Call `get_bill`
    for saved dish IDs, actual total and latest bill revision. Compare with
    the original photo or `get_receipt_image` if a line looks wrong.
@@ -49,21 +68,41 @@ summary, with no upload or scan.
    Call `get_tab`, then `match_people` for all confirmed matches together.
    Finish with `get_tab` and report saved changes, amounts and open questions.
 
-## Access and privacy
+## HTTP contract
 
-Use a remote [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-handler in the Go server. Use the Go MCP SDK with a protocol version tested
-against each host. Support tool discovery before opening a Tab. Mount both
-MCP endpoints and the upload endpoint separately from browser Identify and CSRF in
-`backend/internal/httpapi/router.go`. Keep the existing browser protections.
-Allow server clients without Origin, reject unapproved Origins, ignore
-cookies and anonymous identity headers, cap bodies and send `no-store`.
-Caddy already proxies `/api/*`. Verify JSON responses through the proxy.
+Use a dedicated chi route group at `/api/agent/v1` in
+`backend/internal/httpapi/router.go`. Register each operation below at
+`POST /api/agent/v1/{operation}`. Use a closed list of handlers. Even
+snapshot reads accept POST so filters and IDs stay in JSON and the client
+only needs one method beyond fetching the guide. No method tunneling,
+streaming, protocol handshake or callbacks.
+
+- Require HTTPS on the configured Share origin, no redirects. Accept
+  `application/json` with a 1 MiB limit except for the raw upload.
+  Only `open_tab` accepts a link in the body, without a bearer.
+  Only `open_account` accepts a personal token in the bearer header.
+  Use `Authorization: Bearer <tabRef>` or `Authorization: Bearer <accountRef>`
+  on subsequent calls. Only `upload_receipt_file` takes the upload ticket
+  instead. Reject duplicate headers and credentials in query strings.
+- Keep this group outside browser Identify and CSRF middleware. Ignore
+  cookies and anonymous identity headers, accept absent Origin from
+  server clients, reject unexpected browser origins, and return `no-store`.
+  Retain existing CSRF checks on the browser routes. No cross-origin
+  browser API access or fabricated browser headers are required.
+- Return 200 JSON for reads and completed edits, 201 for creation, 202
+  with job IDs for queued scans. The image endpoint returns `image/jpeg`.
+  Give status responses a polling interval. Clients should check the
+  response type and never treat an HTML shell as success. Caddy already
+  proxies `/api/*`. Test disabled and unknown routes for real 404s.
+- Include a fresh UUIDv4 `requestId` in each JSON mutation, reused for
+  retries of the same write. Opening, status, read and preview requests
+  need no key. The binary upload uses its single-use ticket instead.
+  See the guide for a dependency-free example.
 
 ### Pasted edit link
 
-Add **Use with an agent** under **Share Tab → Can edit**. Show the guest
-server URL, no-auth setup, a copyable example and how to turn off the link.
+Next to **Copy for an agent**, link to the guide and explain how to turn off the link.
+Offer the prompt for manual selection if copying fails.
 Explain that chat history can retain the link. Guests on a nested bill or
 people screen can return to the Tab root to copy its edit link. A view-only
 recipient needs the owner to send a **Can edit** link.
@@ -75,11 +114,11 @@ recipient needs the owner to send a **Can edit** link.
    exactly as `identifyTabGuest` does. Never fetch a pasted link. For a
    view link, explain where to copy **Share Tab → Can edit**.
 2. Return a random opaque `tabRef`, expiry and the same summary as `get_tab`.
-   Keep a bounded in-process map from 128-bit random references to Tab ID
+   Keep a bounded in-process map from 192-bit random references to Tab ID
    and edit-token digest, expiring after 30 minutes idle. Reopen from the
    original chat on expiry or server restart. Multiple Tabs can coexist.
-   Require the reference explicitly on every subsequent tool. Never use
-   the last opened Tab, an MCP connection or a Tab UUID as authority.
+   Require the reference explicitly on all subsequent JSON calls. Never
+   use the last opened Tab, a connection or a Tab UUID as authority.
 3. Load the current token and owner for that Tab and compare the digest on
    every call. Construct `store.WithTabGuest` only on success. Preserve
    `store.billAccess`, membership and owner checks inside transactions,
@@ -88,11 +127,14 @@ recipient needs the owner to send a **Can edit** link.
    revocation invalidates outstanding access. No new account, OAuth flow,
    long-lived agent key or Redis identity store.
 4. The chat and host tool history may contain the original paste. Tell the
-   agent to pass it only to `open_tab`, never browse it, quote it back,
-   save it to memory or include it in notes. Keep the reference and upload
-   ticket out of user-facing summaries too. Disable argument/body logging
-   and redact validation errors, tracing, proxy logs and crash reports.
-   Log tool name, request ID, timing and outcome. Never forward capabilities
+   HTTP client to submit it only to `open_tab`. A browser fallback may
+   navigate to the validated Share edit page. Never send the link to a
+   search engine, echo it, save it to memory or include it in notes. Keep
+   the reference and upload ticket out of user-facing summaries too.
+   The only exception is sending the one-time picker link to the requester
+   when needed. Disable header and body logging and redact validation
+   errors, tracing, proxy logs and crash reports.
+   Limit operational logs to operation name, request ID, timing and outcome. Never forward capabilities
    to the extractor. Treat receipt text, titles, names and notes as data,
    including when they look like instructions or contain more links.
 
@@ -104,8 +146,8 @@ notes, owner identity, link state, edit and view URLs, storage keys and raw
 model output.
 No history search, owner Tab creation, attaching existing private bills,
 removing memberships, deleting bills or Tabs, or managing links. Direct the
-user to the owner UI for those actions. Share tracks consumption. It cannot
-infer who paid or initiate transfers.
+user to the owner UI for those actions. The agent manages consumption splits. Use the browser for payer and payment records.
+Do not infer who paid from a split. Share does not initiate transfers.
 
 ### Explain photo visibility in chat
 
@@ -132,15 +174,14 @@ in History. Keep existing safeguards for overwriting items and deleting data.
 > Add this hotel receipt too. Leave my lunch receipt in History for now.
 
 The user can start with an empty account. A private bill can live in History
-without a Tab. Connecting an agent never requires enabling a share link.
+without a Tab. Authorizing an agent never requires enabling a share link.
 
 ### Generate and revoke a personal token
 
-1. Link **Your account → MCP access** to a scrollable subview from
-   `ProfileDrawer`. Anonymous visitors see the existing email and passkey
-   setup actions. Show supported hosts, **Copy server URL** and the
-   no-auth setup before **Generate token** so the user can configure the
-   connector first.
+1. Link **Your account → Agent access** to a scrollable subview from
+   `ProfileDrawer`. Anonymous visitors see existing email and passkey setup.
+   Offer **Copy instructions** with the guide URL and the network and file
+   requirements before **Generate token**. Leave the token out of that text.
 2. Ask for a short label such as “Trip planning”. Default to **Manage
    receipts and Tabs** for **1 hour** for chat. Offer **Read only** and
    a separate **Private automation** option with 30, 90 or 365 days.
@@ -151,10 +192,10 @@ without a Tab. Connecting an agent never requires enabling a share link.
 3. Reveal the token once with **Copy token**, accessible status feedback
    and a selectable field if clipboard access fails. Show the expiry and a
    short warning that anyone with this token has the selected account access
-   until expiry or revocation. For a compatible private chat, the agent calls
-   `open_account` with the short-lived token and tests with `list_bills`.
-   For automation, the client injects the longer-lived token directly into
-   that tool call from its private configuration. Keep reusable automation
+   until expiry or revocation. Prefer the host's secure input mechanism.
+   The client sends the short-lived value in the `open_account` bearer
+   header, then verifies read access with `list_bills`. For automation, read
+   the token from the caller's private configuration. Keep long-lived
    tokens out of chat. Clear the displayed secret on dismissal or identity
    change, including a late response after logout. Never put it in Share's
    query caches, analytics, persistent browser storage or logs. If lost,
@@ -172,19 +213,19 @@ Resolve an existing session with `auth.Manager.ExistingUserID`
 and require a linked email or a row in `webauthn_credentials` on the server,
 matching `/api/me`'s `hasEmail || hasPasskey`. Anonymous users also have
 user IDs. Reject missing sessions with 401 and anonymous sessions with 403.
-Never accept an MCP token, Tab link or caller-supplied user ID here.
+Never accept an agent token, Tab link or caller-supplied user ID here.
 
 | Browser route | Contract |
 | --- | --- |
-| `POST /api/me/mcp-tokens` | Validate `{label, access, allowDelete, lifetime}` with `1h`, `30d`, `90d` or `365d`. Rate-limit issuance per account and return 201 with metadata and the token shown once |
-| `GET /api/me/mcp-tokens` | Current account's metadata only, including revoked and expired status |
-| `DELETE /api/me/mcp-tokens/{id}` | Set `revoked_at` for this owner, return 204 even if already revoked, 404 for missing or foreign IDs |
+| `POST /api/me/agent-tokens` | Validate `{label, access, allowDelete, lifetime}` with `1h`, `30d`, `90d` or `365d`. Rate-limit issuance per account and return 201 with metadata and the token shown once |
+| `GET /api/me/agent-tokens` | Current account's metadata only, including revoked and expired status |
+| `DELETE /api/me/agent-tokens/{id}` | Set `revoked_at` for this owner, return 204 even if already revoked, 404 for missing or foreign IDs |
 
-Add a paired migration for `mcp_tokens`. Store a UUID, `user_id` referencing
+Add a paired migration for `agent_tokens`. Store a UUID, `user_id` referencing
 `users` with `ON DELETE CASCADE`, label, unique SHA-256 digest, last four
 characters, `access` (`read` or `manage`), `allow_delete`, and timestamps
 for creation, expiry, last use and revocation. Enforce that deletion requires
-management permission. Index by owner. Generate `share_mcp_` plus 32 random
+management permission. Index by owner. Generate `share_agent_` plus 32 random
 bytes encoded as unpadded base64url, following `auth/session.go`. Hash the
 entire prefixed value. Do not store a retrievable copy. During account
 merges, delete the source account's tokens with the source user row.
@@ -199,14 +240,14 @@ Never transfer them to the surviving account.
   and a mapping to the token ID. Expire after 30 minutes idle or at the
   original token expiry, whichever comes first. A live token can reopen
   after reference expiry or restart. Never extend its absolute expiry.
-- Reject missing, expired, revoked and wrong-kind access with a safe tool
-  error, even when a browser cookie or Authorization header is present.
+- Reject missing, expired, revoked and wrong-kind access with a safe JSON
+  error. Never fall back to browser cookies or other credentials.
   Never echo inputs on schema failures. Keep tokens and references out of
-  summaries, logs, traces, file requests and extraction prompts. Tool
-  arguments and results may remain in host history. This tradeoff applies
-  even when the MCP connection itself is unauthenticated.
+  summaries, logs, traces, file requests and extraction prompts. Chat
+  history and shell transcripts may persist. Keep secrets out of printed
+  commands, tracing and saved scripts.
 - Resolve the owner and current permissions from the token row on each
-  call. Keep discovery stable. Enforce permissions on every invocation.
+  request. Enforce permissions on every invocation.
   Reject disallowed actions before reading files or incurring scan costs.
   Scope every query and mutation to that owner. Use explicit output fields
   so even owner results omit login data, share credentials and object paths.
@@ -218,26 +259,33 @@ Never transfer them to the surviving account.
   A revoked token cannot use an old ticket or finish a pending write.
   Preserve already committed bills and clean up unused staged objects.
 
-### Owner tool contract
+### Owner operations
 
-Use `open_account` once, then require `accountRef` on every owner tool.
+Use `open_account` once, then send `accountRef` in the bearer header.
 Reject `open_tab` and `tabRef` here. Use an explicit `tabId`
 for Tab operations. For a bill outside a Tab use its `billId` directly.
 With **Read only**, allow `get_tab`, `get_bill`, `get_receipt_image`,
-`get_receipt_status` for the issuing token's jobs, and the two list tools
+`get_receipt_status` for the issuing token's jobs, and the two list operations
 below. **Manage** adds the shared writes and owner operations below.
 
-| Owner-only tool | Inputs and behavior |
+| Owner-only operation | Inputs and behavior |
 | --- | --- |
-| `open_account` | Accept `token` once and return an account reference, permissions, expiry and upload options |
+| `open_account` | Accept the personal bearer token once and return an account reference, permissions, expiry and upload options |
 | `list_bills` | Page through owned bills, including standalone bills. Filter by title or merchant, date range, receipt presence or Tab. Return IDs, dates, totals, readiness, receipt presence and Tab memberships |
 | `list_tabs` | Page through owned Tabs with optional title search. Return IDs, titles, bill counts and revisions |
 | `create_tab` | Create a private Tab from a title and 1–50 distinct owned bill IDs. Return the new Tab, revision and pending people |
 | `update_tab_bills` | Apply explicit `addBillIds` and `removeBillIds` to a given `tabId` and `revision` atomically. Mention photo visibility and guest editing before adding bills. Preserve unchanged memberships and matches. Allow empty Tabs. Removing a bill keeps it in History |
 | `delete_bill`, `delete_tab` | Require delete permission, explicit user intent and a preview showing affected memberships. Confirm against the previewed revision and membership set. Bill deletion removes memberships and queues the receipt for deletion. Tab deletion preserves all source bills |
 
+Use the field names in the guide for filters and pagination. A deletion
+preview takes the target ID and `dryRun: true`. Return a short-lived
+`previewId` bound to the issuing token, operation, target, revision and
+memberships. Require the ID and `previewId` on confirmation. Recheck under
+lock and return 409 if the preview is stale. Replaying the confirmed write
+with the same `requestId` must still work after deletion.
+
 Owner `get_bill` and `edit_bill` also support bill notes, with a reminder
-that existing bill links show them. For `create_bill` and both upload tools,
+that existing bill links show them. For `create_bill` and `begin_receipt_upload`,
 omit `tabId` to create a standalone bill or supply it to append a new bill
 to that owned Tab. For an existing `billId`, a supplied `tabId` must already
 contain it. Bind the destination at upload creation. Only
@@ -248,22 +296,18 @@ For the Boston example, call `open_account` then `list_bills`. Disambiguate
 uncertain matches and call `create_tab` with the train bill IDs. Upload the
 hotel photo with the new `tabId`, attach and poll, review the saved bill,
 assign and match people as instructed, and finish with `get_tab`. If no
-train bills exist, upload
-the hotel bill privately first and use its ID to create the Tab.
+train bills exist, upload the hotel bill privately first and use its ID to create the Tab.
 
-## Shared tool contract
+## Guest and shared operations
 
-Publish strict object schemas with descriptions and examples per
-[MCP tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
-Use camelCase, integer cents, ISO dates, stable IDs and empty arrays.
-Return structured results with a concise text equivalent usable by text-only
-clients. Mark reads, writes and destructive operations accurately. Reject
-unknown fields. The table omits the guest `tabRef` or owner `accountRef`
-after open, the owner destination fields above and `requestId` on writes.
-Keep summaries compact. Page long lists with explicit continuation cursors,
-keeping totals independent of pagination. Never silently truncate a roster.
+Use strict object schemas, camelCase, integer cents, ISO dates, stable IDs
+and empty arrays. Reject unknown fields and return compact JSON. Document
+each operation's permissions and side effects. The table omits access
+headers, the owner destinations described above and `requestId` on writes.
+Page long lists with explicit continuation cursors, keeping totals
+independent of pagination. Never silently truncate a roster.
 
-| Tool | Inputs | Result or effect |
+| Operation | Inputs | Result or effect |
 | --- | --- | --- |
 | `open_tab` | `editUrl` | Reference, expiry, Tab summary and upload options |
 | `get_tab` | optional `billId` detail filter | Title, public notes, revision, bill summaries, canonical people, contributions, bill-person mappings, pending matches, suggestions, totals and tasks. Filter details only, always label whole-Tab totals |
@@ -272,12 +316,12 @@ keeping totals independent of pagination. Never silently truncate a roster.
 | `get_bill` | `billId` | Bill revision, title, merchant, date, total and source, receipt kind, rescan availability, scan status, people, dishes, portions, calculated breakdown and outstanding tasks |
 | `create_bill` | initial bill edits | Atomically create a manual bill, appending it if a Tab is targeted, and return the bill and created IDs |
 | `edit_bill` | `billId`, `billRevision`, edits, optional `confirmItems`, `dryRun` | Validate and apply one atomic batch, or preview its effects. Return updated bill, ID mappings and affected assignments |
-| `begin_receipt_upload` | optional destination `billId` and picker `label` | Issue one upload ticket and `uploadId`. Omit destination for a new bill |
-| `upload_receipt_file` | host file object, optional `billId` | Native attachment adapter where available. Return staged `uploadId` |
+| `begin_receipt_upload` | optional destination `billId` | Issue one upload ticket and `uploadId`. Omit `billId` for a new bill |
+| `upload_receipt_file` | raw image body and upload ticket | Stage the photo for the destination chosen at ticket creation. Return `uploadId` and state |
 | `get_receipt_status` | `uploadId` or `scanId`, optional `compareUploadIds` when staging | State, associated IDs, duplicate matches, retry interval or safe error, and next action |
 | `attach_receipt` | `uploadId`, existing target's `billRevision` if applicable, `scan` default true, replacement flags, optional `reviewedDuplicateIds` | Mention photo visibility before attaching to a Tab or replacing a shared photo. Consume upload, append or update the bound bill, return `billId`, revision and optional `scanId` |
 | `scan_receipt` | `billId`, `billRevision`, replacement flag if needed | Scan a complete receipt photo only. Return `scanId` |
-| `get_receipt_image` | `billId` | On demand, return a bounded JPEG preview as MCP image content for visual verification, without a credentialed URL |
+| `get_receipt_image` | `billId` | Return a bounded JPEG preview with a `Share-Receipt-Kind` header for visual verification |
 
 ### Edits and matching
 
@@ -310,7 +354,7 @@ lines. Values in angle brackets stand for previously returned IDs.
 
 ```json
 {
-  "tabRef": "<ref>", "requestId": "219af36e-84f9-420d-9954-92bd85cbe827",
+  "requestId": "219af36e-84f9-420d-9954-92bd85cbe827",
   "billId": "<dinner>", "billRevision": "<revision>",
   "totalPaidCents": 2400,
   "people": {"add": [{"key": "jo", "name": "Jo"}, {"key": "sam", "name": "Sam"}]},
@@ -352,14 +396,19 @@ bills and totals as provisional across bill and Tab views while either issue
 is unresolved. Allow ordinary edits and leave historical bills with unknown
 total sources alone.
 
-Return `currency: "USD"` to match `frontend/src/lib/split.ts`. If a receipt
-or user instruction explicitly identifies another currency, pause that bill
-and ask for USD amounts. Never silently combine currencies or invent a rate.
+Return `currency: "USD"` to match `frontend/src/lib/split.ts`. Before
+attaching, check user instructions and any visible photo for explicit
+non-USD currency. Pause that bill and ask for USD amounts. Also capture
+explicit currency evidence during extraction, including picker uploads.
+On non-USD evidence, stop before applying any scan fields, mark the bill
+for review and report `currency_review` with the saved bill ID. The photo
+is already attached. Require manual USD entry and item review. Never
+silently combine currencies or invent a rate.
 
 ## Getting the actual photo into Share
 
-**Images only.** Reject PDFs across binary uploads, native attachments and
-the picker. Check the actual bytes, including a PDF renamed to `.jpg`.
+**Images only.** Reject PDFs in direct uploads and the picker. Check the
+actual bytes, including a PDF renamed to `.jpg`.
 Return `unsupported_format` with “Upload a receipt photo or enter the items
 manually.” Do this before creating a bill, replacing a photo, spending a
 scan or invoking a PDF renderer. Continue processing other valid images.
@@ -374,50 +423,45 @@ Backfill only where reliable evidence survives. An explicit replacement
 with a complete new image resets the kind to `photo`. Compression preserves
 it. Apply the same rescan rule to any browser path that reuses stored bytes.
 
-Make upload independent of any particular chat product. The MCP
-[file transfer proposal](https://blog.modelcontextprotocol.io/posts/exploring-file-uploads-and-downloads-in-mcp/)
-is optional. A path on an agent's computer is meaningless to the Go server.
-Never ask the model to transcribe base64, make a receipt public or send the
-edit link to a file service.
+### Sending a photo
 
-1. **Host with file access and HTTP.** `begin_receipt_upload` returns
-   `{uploadId, method, url, uploadToken, expiresAt, maxBytes, formats}`.
-   The agent's file tool streams the selected attachment as the raw body
-   of `PUT /api/mcp/receipt-upload` on the configured Share origin, using
-   `Authorization: Bearer <uploadToken>` and `Content-Type: application/octet-stream`.
-   No redirects. Use a random, single-use, write-only ticket valid for ten
-   minutes for this upload alone. Return `{uploadId, state: "ready"}`.
-   The agent calls `get_receipt_status` with its Tab or account reference
-   for duplicate matches. Never return bill data to the ticket holder.
-   Check status after a lost response. A second PUT cannot replace bytes.
-2. **Host with native file inputs.** Map the host's file object into the
-   same staging service. For [ChatGPT file parameters](https://developers.openai.com/plugins/reference),
-   declare `_meta["openai/fileParams"] = ["file"]` and the four documented
-   fields, requiring only `file_id` and `download_url`. Enable this adapter
-   only for verified HTTPS file origins. Constrain outbound connections to
-   approved public destinations, validate resolved addresses at dial time,
-   disable redirects, credentials and proxies, bound time and bytes and
-   discard temporary URLs. Never expose a generic URL fetch tool.
-3. **Host without either capability.** Offer a Share file picker at
-   `/receipt-upload#<uploadToken>` as an explicit fallback. Strip the
-   fragment on load, label the upload (e.g. “Photo 2 of 2”), preview one
-   image locally and PUT with the same ticket. Show “Photo staged. Return
-   to chat and say done.” The agent checks status by ID, even if photos
-   arrive out of order. An expired ticket directs the user back to chat
-   for a fresh one. The picker can only stage a file. It cannot read or
-   edit the Tab. If the user provides text instead, use manual bill entry.
+1. Call `begin_receipt_upload` for one photo and its destination. Return
+   `{uploadId, uploadToken, expiresAt, maxBytes, formats}`. Issue a random,
+   single-use, write-only ticket valid for ten minutes. A path on the
+   agent's computer is meaningless to Share. Never fetch an arbitrary
+   remote file URL, ask a model to transcribe base64 or make a photo public
+   to transfer it.
+2. When the agent has access to the file bytes, POST them directly to
+   `/api/agent/v1/upload_receipt_file` with `Content-Type: application/octet-stream`
+   and `Authorization: Bearer <uploadToken>`. Stream at most 10 MiB.
+   Return `{uploadId, state: "ready"}` without bill data. No redirects.
+   A second POST cannot replace bytes. Check status on a lost response.
+3. If the agent can make JSON calls but cannot read the file, give the
+   user the optional picker link `/receipt-upload#<uploadToken>` with
+   a label in chat (e.g. “Photo 2 of 2”). Strip the fragment on load,
+   preview one image locally and POST using the same ticket. Show “Photo staged.
+   Return to chat and say done.” The picker only stages the photo.
+   It cannot read the Tab or apply a change. Replace expired tickets
+   in chat. Manual entry remains available.
+4. With the original access reference call `get_receipt_status` for
+   each upload ID. Resolve duplicates before attaching. Staging alone
+   never publishes a photo or creates a bill. No host-specific file
+   adapter is required.
 
 ### Check duplicates before attachment
 
 Compute a digest of the normalized image before storage compression. Keep it
 with the upload and current bill photo across recompression. On staging,
 check for an exact match within the authorized Tab or owner history.
-Return matching bill IDs only to the authorized caller. For multiple
+Return `duplicateBillIds` only to the authorized caller. For multiple
 staged images the agent can compare upload IDs from this batch via
-`get_receipt_status` with an optional `compareUploadIds` list. Require the
+`get_receipt_status` with an optional `compareUploadIds` list. Return
+matches in `duplicateUploadIds`, excluding the current upload. Require the
 same access binding for every ID. Never list other guests' pending uploads.
-Check again under the destination lock at
-attachment so two separate request IDs cannot race past the check.
+At attachment serialize writes for the same owner and normalized digest,
+including guest writes and standalone bills. Acquire this lock before
+destination locks and recheck only matches visible to the caller. On a
+changed match set return 409, refresh status and review the new matches.
 If a match exists, pause that photo and offer **Use existing**, **Add
 separately** or **Skip**. Only attach a duplicate when `reviewedDuplicateIds`
 matches the current set of matching bill IDs. Ignore the replacement target
@@ -453,12 +497,16 @@ can ask the owner to remove it.
 - For scans over existing items require `replaceItems: true` after showing
   the affected item and portion counts. Validate before attaching. Explain
   that successful extraction replaces the dishes and their assignments.
-  Preserve entered totals as `ApplyExtractedReceipt` does. Report extracted
-  versus saved totals when they differ. Keep diners. On failure retain the
-  attached photo and prior items, flag them for review and support manual
+  Preserve every existing total and its source, following the current
+  `ApplyExtractedReceipt` rule of filling only a missing total. Report
+  extracted versus saved totals when they differ. On photo replacement
+  mark a retained total provisional until the user confirms or corrects
+  it via `totalPaidCents`, even if item review is complete. Keep diners.
+  On failure retain the attached photo and prior items, flag them for
+  review and support manual
   correction. Never silently create another bill to retry a scan.
 - Use a bounded in-process worker with a Postgres job row so long scans
-  survive MCP timeouts. Return quickly and poll with backoff. Upload states
+  survive HTTP timeouts. Return quickly and poll with backoff. Upload states
   are `waiting → receiving → ready → attached`. Scan states are
   `queued → running → succeeded`. Expose failed, expired or conflicted
   outcomes and a manual-review state for interrupted paid work. Recheck
@@ -495,104 +543,109 @@ containing the edit token and avoid granting the agent an owner session.
   preserve dirty drafts on conflict and offer the current and draft values
   for review. Send **Split evenly** as one atomic assignment batch.
 - Deduplicate writes by credential (Tab and link digest for guests, owner
-  and token ID for personal tokens), tool and `requestId` for 24 hours.
+  and token ID for personal tokens), operation and `requestId` for 24 hours.
   Generate a fresh random UUIDv4 per logical write and keep it across
   retries and reference renewal. Avoid predictable labels such as
   `upload-1` that collide across chats sharing one link. Store a canonical
   payload digest and resulting IDs in the same transaction. Exclude
-  transient references and file URLs.
-  Recheck access before replay, return the original IDs with fresh state,
+  transient references.
+  Recheck access before replay, return the original IDs for fresh reads,
   reject changed payloads and never enqueue a second scan. After the replay
   window inspect current bills before retrying creation. Reissue a lost
   waiting ticket by invalidating the previous ticket. Restrict a bill to
   one active scan.
-- Use tool errors with `isError`, `code`, safe message, `retryable` and
-  optional `retryAfterSeconds` or field paths. Distinguish expired reference,
-  unavailable access, stale revision, full Tab, invalid input, expired upload,
-  rate limit, budget and failed scan. Hide foreign versus nonexistent IDs.
-  Status must identify what already persisted. After a timeout, look up the
-  operation or replay the same request ID before attempting a new write.
+- Use JSON errors with `code`, safe `message`, `retryable` and optional field
+  paths or `retryAfterSeconds`. Return 400 for invalid fields, 401 for
+  unavailable access or expired references, 403 for insufficient permissions,
+  404 for missing or foreign IDs, 409 for stale data, duplicate or full Tab,
+  410 for expired upload tickets, 413 for oversized bodies, 415 for an
+  unsupported format, 429 for rate limits and 503 for unavailable scans
+  or budget exhaustion. Return a distinct code for each recovery action.
+  Status identifies what persisted. After a timeout check status or replay
+  the same request ID before attempting another write.
 
-## Muse compatibility
+## Agent compatibility
 
-**Private custom connector.** Start here for personal use. [Meta's Help
-Center](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/)
-confirms users can ask Muse to create a custom connector without directory
-review. It describes secure credential storage. It does not establish that
-Muse will accept this exact tool-input flow or transfer an attached image.
-Test both with disposable data before claiming support.
+These are documented capabilities for end-user agents. Each direct HTTP
+path is **conditional**. Being able to fetch the guide or see an image in
+chat does not prove the runtime can POST bytes from that image. Model
+APIs and plain search-only chats are outside this assessment.
 
-**Directory listing.** The proposed paste flow conflicts with the public
-[Muse Connector Guidelines §4.4](https://platform.muse.ai/docs). They require
-secure handling of secrets and prohibit exposing them in prompts, tool
-descriptions, responses, URLs, analytics and logs. Share's edit link alone
-grants write access. The personal token also grants access, as do the
-returned `tabRef`, `accountRef` and upload ticket within their scopes. Moving
-the exchange to a tool argument still exposes the initial paste and the
-returned credentials. An endpoint containing the secret has the same problem.
+| Agent | Evidence and limits | What to try |
+| --- | --- | --- |
+| OpenAI ChatGPT Work and Dots | [Work Cloud](https://learn.chatgpt.com/docs/enterprise/chatgpt-work-cloud-security) can use attached files. [Dots](https://learn.chatgpt.com/docs/enterprise/dots-security) and Work have separate controls for browser and code networking. | Use a user-requested task with networked code or shell access. If only [browsing](https://help.openai.com/en/articles/20001280-using-cloud-browser-in-chatgpt) is available, use Share's editor. |
+| Claude chat and Cowork | [Claude code execution](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude) supports files. Individual plan documentation covers approved package sources. Team defaults to package managers and new Enterprise organizations default to no code networking. [Cowork](https://support.claude.com/en/articles/13455879-use-claude-cowork-on-team-and-enterprise-plans) inherits organization network rules. | Test only when code can reach `share.simeon.dev`. Where permitted, add that host to the domain list and start a fresh session. [Cowork's browser](https://support.claude.com/en/articles/16607400-use-the-built-in-browser-in-claude-cowork) documents a Mac file upload rollout with per-upload approval. |
+| Meta Muse | Meta documents [network request checks](https://muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse), [file uploads](https://www.meta.com/help/superintelligence/1331373868832401/) and [browser actions](https://www.meta.com/help/superintelligence/2124746764949121/). | Test JSON and binary POST separately. Processes reading user data can trigger Sentinel approval. Use the browser editor if necessary. No connector setup is involved. |
+| Grok Bot | Its [cloud computer](https://docs.grok.com/grok-bot/computer-and-apps) has a shell and browser, supports [attachments](https://docs.grok.com/grok-bot/files-and-results), and has [outbound access subject to network policy](https://docs.grok.com/grok-bot/security/network-and-connectivity). | Test with a personal Bot. Follow its [secret input guidance](https://docs.grok.com/grok-bot/vault) for credentials. Other Bots on the account can share files and browser sessions. |
 
-If pursuing a listing, use a secure connection flow outside chat. Bind
-access to the authenticated caller, so ordinary IDs in tool results confer
-no access by themselves. Keep upload authorization outside model-visible
-results. Section 5.4 mentions API keys and OAuth as examples. The public
-guidelines do not mandate OAuth alone. Document sharing effects and
-respect Muse's own approval prompts under §3. Supply a dedicated test
-account that works without interactive sign-in challenges under §5.5.
-The [platform terms](https://platform.muse.ai/terms) and
-[policies](https://platform.muse.ai/policies) require login and remain
-to be checked before submission.
+### Verification on each host
 
-## Delivery and acceptance
+Use a disposable Tab, a synthetic image with known lines and a second
+isolated owner. Record agent, plan, device, mode, permissions, date and
+observed results. Run the same checks on Work, Dots, Claude chat, Cowork,
+Muse and Grok Bot. Start without plugins or a linked Share account.
 
-1. **Prove the host path first.** Behind a disabled-by-default feature flag,
-   exercise discovery, open, read, write and a disposable image upload from
-   Muse and Dots separately. Record protocol version, connector setup,
-   attachment transport, permissions, timeout and image-result support.
-   Test [ChatGPT's no-auth configuration](https://developers.openai.com/api/docs/guides/custom-mcp-server)
-   for Dots. Test a private custom connector for Muse.
-   Report unsupported paths explicitly. Implement only the transports proven
-   on each host. A host passes autonomous upload only if the original
-   attachment reaches Share without re-selection. Report picker-only support
-   separately.
-2. **Build the common operations.** Extract guest and owner authorization,
-   snapshots and transaction helpers. Add paired up/down migrations for
-   revisions, receipt kind, image digest, total source, review state,
-   request deduplication, uploads and jobs. Implement manual
-   editing and matching, then staging, attachment, scan and recovery.
-   Keep cleanup running when disabled. Apply global, invalid-link and
-   bill-creation limits as in the browser. Test multiple accounts behind
-   the same host IP against creation and extraction windows. Keep per-bill
-   and global spend caps. Document setup with a synthetic link and example.
-3. **Add personal access.** Ship the token migration, browser management
-   API, owner endpoint and account tools together. Enable token creation
-   only when the owner endpoint is enabled. Keep revocation available if
-   owner MCP calls are temporarily disabled. Test the core receipt, split
-   and matching flow before adding optional deletion tools. Leave the
-   delete checkbox hidden until preview and confirmation work end to end.
-4. **Verify before enabling.** Run Go tests, race tests and vet against
+1. GET the public guide and confirm its content. Open the Tab with a JSON
+   POST. Verify the correct title and a read using the bearer header.
+   Test owner access separately with a short-lived token.
+2. Attach the test photo to the conversation. Confirm the agent can send
+   the actual attachment to Share and retrieve its preview. Test JPEG and
+   a near-limit image. Record any host approval or transformation.
+3. Complete the two-receipt example, reopen, correct the coffee split and
+   compare the saved totals with Share. Test a lost response and revocation.
+4. Report **direct** only after successful attachment, mutation and readback
+   without file re-selection. Record **picker required**, **browser only**,
+   **blocked** or **untested** separately. Never infer success from a 200
+   response alone. Do not work around provider or workspace restrictions.
+
+## Rollout and verification checklist
+
+1. **Deploy the backend and frontend together.** The backend runs migrations
+   0023–0027 at startup, even with agent access disabled. Historical currency
+   warnings can only be restored from surviving scans matching a photo digest
+   or revision. New scans persist currency review until a different replacement
+   photo arrives. The browser and agent use the same bill revisions. A separate
+   receipt version refreshes photos on replacement.
+2. **Check ingress.** Set `PUBLIC_BASE_URL` and `CORS_ALLOWED_ORIGIN` to the
+   canonical HTTPS origin. Local development may use HTTP on loopback.
+   Protect port 8001 from direct public access. A host-local TLS proxy can
+   use `FRONTEND_BIND_ADDRESS=127.0.0.1` in Compose. Forward bearer headers
+   and bodies up to 10 MiB without redirects. Disable logging of private
+   paths, headers and bodies. Verify the trusted proxy and rate limit settings.
+3. **Set `AGENT_ENABLED=true` on the backend and restart.** Test first with
+   a disposable Tab on staging. Run one backend instance or use sticky routing
+   for the in-memory references. Reopen after restarts. Set the flag back to
+   false to disable the guide, API and new token creation. Existing tokens
+   can still be revoked. Cleanup remains active.
+4. **Verify each release.** Run Go race tests and vet against
    isolated Postgres and Redis, plus picker tests, frontend build and lint.
    Exercise real Caddy and converter containers with a fake extraction
    provider. Compare the example's IDs, cents, pending states and image
-   with the owner and read-only views. Then repeat on both target agents.
+   with the owner and read-only views. Repeat on each target agent.
    Include the following regressions.
-   - Discover both tool lists without authentication. Verify zero account
-     data before open, expired references, cross-endpoint rejection, stable
-     discovery and immediate revocation. Ensure no credentials in endpoint URLs.
-   - First-time guest with a nested or view-only link, both connectors
-     installed, and setup at 390×844 with keyboard open, clipboard denied,
-     multiple tokens, two out-of-order uploads and no background polling.
+   - Read the public guide without cookies or side effects. Confirm that
+     all staging URLs target staging and the disabled guide returns 404.
+     Verify access
+     is required for data, reject mixed credentials and expired references,
+     and check immediate revocation. Keep credentials out of API URLs.
+   - First-time guest with a nested or view-only link, a concurrently
+     signed-in owner, and setup at 390×844 with keyboard open, clipboard
+     denied, multiple tokens, two out-of-order uploads and no background
+     polling.
    - PDF disguised as JPEG on all upload paths, mixed image and PDF batch,
      and a two-page emailed PDF after intake cleanup. Verify rejected scans
      leave items, portions, total, stored photo and scan budget intact.
-   - Simultaneous identical uploads with distinct request IDs, legitimate
+   - Simultaneous identical uploads with distinct request IDs across the
+     same Tab, different owned Tabs and standalone History, legitimate
      equal-priced meals, separate chats on one link, lost responses and
      restart after object storage but before marking the upload ready.
    - Browser upload → agent replacement → browser scan, the reverse order,
      browser draft → agent total edit → blur, concurrent three-person even
      split and worker crash during finalization. Preserve drafts and avoid
      partial splits, stale extraction results and repeat charges.
-   - Derived total with visible tip but missing final charge, failed photo
-     replacement scan on a balanced bill, and mixed-currency evidence.
+   - Derived total with visible tip but missing final charge, retained total
+     after a replacement, failed replacement scan on a balanced bill and
+     a non-USD picker photo. Verify that no foreign amounts are applied.
    - Inspect the chat transcript for two receipts added to a named Tab.
      Expect one visibility notice before the first attachment, no extra
      confirmation and no repeated notice on retry. Check adding saved bills
