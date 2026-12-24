@@ -85,35 +85,59 @@ func (s *Server) agentReceipt(ctx context.Context, tx pgx.Tx, a agentAccess, op 
 			return nil, err
 		}
 		return s.queueReceiptScan(ctx, tx, a, tab, req.BillID, req.Revision, "", req.ReplaceItems)
-	case "get_receipt_image":
-		var req struct {
-			BillID string `json:"billId"`
-			TabID  string `json:"tabId"`
-		}
-		if err := agentDecode(body, &req); err != nil {
-			return nil, err
-		}
-		tab, err := receiptTab(a, req.TabID)
-		if err != nil {
-			return nil, err
-		}
-		if req.BillID == "" {
-			return nil, agentError(400, "missing_bill", "Supply the bill ID.")
-		}
-		if err := checkDestination(ctx, tx, a, tab, req.BillID); err != nil {
-			return nil, err
-		}
-		var path, kind string
-		if err := tx.QueryRow(ctx, `SELECT receipt_image_path,receipt_kind FROM bill_sessions WHERE id=$1 AND owner_user_id=$2 AND receipt_image_path IS NOT NULL`, req.BillID, a.OwnerID).Scan(&path, &kind); err != nil {
-			return nil, err
-		}
-		data, err := s.readAgentImage(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		return agentImage{Data: data, Kind: kind}, nil
 	}
 	return nil, pgx.ErrNoRows
+}
+
+// Resolve authorization on both sides of object storage I/O. Holding the
+// guest Tab or bill lock during a slow read would also delay revocation.
+func (s *Server) agentPreview(ctx context.Context, a agentAccess, body []byte) (any, error) {
+	var req struct {
+		BillID string `json:"billId"`
+		TabID  string `json:"tabId"`
+	}
+	if err := agentDecode(body, &req); err != nil {
+		return nil, err
+	}
+	tab, err := receiptTab(a, req.TabID)
+	if err != nil {
+		return nil, err
+	}
+	if req.BillID == "" {
+		return nil, agentError(400, "missing_bill", "Supply the bill ID.")
+	}
+
+	var path, kind string
+	resolve := func(tx pgx.Tx) error {
+		authorized, err := s.restoreAgent(ctx, tx, a)
+		if err != nil {
+			return err
+		}
+		if err := checkDestination(authorized, tx, a, tab, req.BillID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT receipt_image_path,receipt_kind FROM bill_sessions
+                WHERE id=$1 AND owner_user_id=$2 AND receipt_image_path IS NOT NULL`,
+			req.BillID, a.OwnerID).Scan(&path, &kind); err != nil {
+			return err
+		}
+		return checkAgentExpiry(ctx, tx, a)
+	}
+	if err := pgx.BeginFunc(ctx, s.Pool, resolve); err != nil {
+		return nil, err
+	}
+	original := path
+	data, err := s.readAgentImage(ctx, original)
+	if err != nil {
+		return nil, err
+	}
+	if err := pgx.BeginFunc(ctx, s.Pool, resolve); err != nil {
+		return nil, err
+	}
+	if original != path {
+		return nil, agentError(409, "receipt_changed", "The receipt changed. Request a fresh preview.")
+	}
+	return agentImage{Data: data, Kind: kind}, nil
 }
 
 func (s *Server) readAgentImage(ctx context.Context, path string) ([]byte, error) {
@@ -199,7 +223,8 @@ func beginReceiptUpload(ctx context.Context, tx pgx.Tx, a agentAccess, bill, tab
 		err = tx.QueryRow(ctx, `SELECT count(*)<512 AND count(*) FILTER (WHERE owner_id=$1)<32
             AND COALESCE(sum(COALESCE(size_bytes,$2)),0)+$2<=2147483648
             AND COALESCE(sum(COALESCE(size_bytes,$2)) FILTER (WHERE owner_id=$1),0)+$2<=268435456
-            FROM agent_receipt_uploads WHERE state IN ('waiting','receiving','ready')`, a.OwnerID, imageconverter.MaxOutputBytes).Scan(&space)
+            FROM agent_receipt_uploads u WHERE state IN ('waiting','receiving','ready')
+              OR (state IN ('expired','failed') AND EXISTS (SELECT FROM receipt_deletion_queue q WHERE q.path=u.path))`, a.OwnerID, imageconverter.MaxOutputBytes).Scan(&space)
 		if err != nil {
 			return nil, err
 		}
@@ -284,7 +309,10 @@ func (s *Server) agentUpload(r *http.Request, ticket string) (any, error) {
 		if err == nil && tag.RowsAffected() == 0 {
 			return ticketExpired()
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return checkAgentExpiry(ctx, tx, d.access)
 	})
 	if err != nil {
 		return nil, err
@@ -335,7 +363,10 @@ func (s *Server) agentUpload(r *http.Request, ticket string) (any, error) {
 		if err == nil && tag.RowsAffected() == 0 {
 			return ticketExpired()
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return checkAgentExpiry(ctx, tx, d.access)
 	})
 	if err != nil {
 		return nil, err
