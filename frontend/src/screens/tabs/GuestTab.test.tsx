@@ -100,10 +100,11 @@ it('saves and removes an item using only the guest link', async () => {
 })
 
 it('uses the edit link for uploads and scans without sending the browser session', async () => {
-  const fetch = vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ items: [] }))
+  const fetch = vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json({ items: [], billRevision: '3' }))
   const editor = guestApi('te_invite')
-  await editor.uploadReceipt('one', new File(['photo'], 'a.jpg'))
-  await editor.extract('one')
+  const revision = await editor.uploadReceipt('one', new File(['photo'], 'a.jpg'))
+  await editor.extract('one', revision)
+  expect(fetch.mock.calls[1][1]?.headers).toHaveProperty('If-Match', '"3"')
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([editor.receiptUrl('one'), prefix + '/sessions/one/extract'])
   for (const [, init] of fetch.mock.calls) {
     expect(init?.credentials).toBe('omit')

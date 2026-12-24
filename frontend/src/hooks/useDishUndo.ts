@@ -69,7 +69,10 @@ export function useDishUndo(
         }
         let failure: unknown
         try {
-          if (action.kind === 'delete') await editor.deleteDish(action.dishId)
+          if (action.kind === 'delete') {
+            const latest = qc.getQueryData<SessionDetail>(['session', billId])
+            await editor.deleteDish(action.dishId, latest?.session.billRevision)
+          }
           else if ('editId' in action.item) await api.undoDishEdit(billId, action.item.editId)
           else await api.restoreDish(billId, action.item.deletionId)
         } catch (err) {

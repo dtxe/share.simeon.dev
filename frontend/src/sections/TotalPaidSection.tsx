@@ -6,10 +6,11 @@ import { Badge } from '../components/ui/Badge'
 
 const dollars = (cents: number | null) => cents == null ? '' : (cents / 100).toFixed(2)
 
-export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirtyChange }: {
+export function TotalPaidSection({ subtotalCents, totalPaidCents, billRevision, onSave, onDirtyChange }: {
+  billRevision?: string
   subtotalCents: number
   totalPaidCents: number | null
-  onSave: (cents: number) => Promise<void>
+  onSave: (cents: number, revision?: string) => Promise<void>
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const editor = useRef<HTMLDivElement>(null)
@@ -18,6 +19,7 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirt
   const [dirty, setDirty] = useState(false)
   const dirtyRef = useRef(false)
   const baseline = useRef(totalPaidCents)
+  const baselineRevision = useRef(billRevision)
   const latestServer = useRef(totalPaidCents)
   latestServer.current = totalPaidCents
   const [conflict, setConflict] = useState(false)
@@ -34,10 +36,11 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirt
     if (!dirtyRef.current || (valueRef.current.trim() !== '' && parseTotalCents(valueRef.current) === totalPaidCents)) {
       showValue(dollars(totalPaidCents))
       baseline.current = totalPaidCents
+      baselineRevision.current = billRevision
       markDirty(false)
       setConflict(false)
-    } else if (totalPaidCents !== baseline.current) setConflict(true)
-  }, [totalPaidCents])
+    } else if (totalPaidCents !== baseline.current || baselineRevision.current !== billRevision) setConflict(true)
+  }, [totalPaidCents, billRevision])
 
   const parsed = parseTotalCents(value)
   const invalid = value.trim() !== '' && (parsed === null || parsed > 500_000_000)
@@ -58,7 +61,7 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirt
       setError('Enter a valid nonnegative total with up to two decimal places.')
       return
     }
-    if (!force && latestServer.current !== baseline.current && latestServer.current !== cents) {
+    if (!force && ((latestServer.current !== baseline.current && latestServer.current !== cents) || (dirtyRef.current && baselineRevision.current !== billRevision))) {
       setConflict(true)
       return
     }
@@ -67,7 +70,8 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirt
     setSaving(true)
     setError(null)
     try {
-      await onSave(cents)
+      if (billRevision) await onSave(cents, force || !dirtyRef.current ? billRevision : baselineRevision.current)
+      else await onSave(cents)
       // Keep authoritative updates that arrived while saving, including when
       // this editor stays mounted inside a collapsed section.
       const accepted = latestServer.current !== serverAtStart && latestServer.current !== cents ? latestServer.current : cents
@@ -85,7 +89,7 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirt
       <span className="text-lg">$</span>
       <input id="total-paid" inputMode="decimal" value={value} readOnly={saving} disabled={saving} aria-invalid={invalid}
         onChange={(event) => {
-          if (!dirtyRef.current) baseline.current = latestServer.current
+          if (!dirtyRef.current) { baseline.current = latestServer.current; baselineRevision.current = billRevision }
           markDirty(true)
           showValue(event.target.value)
           setError(null)

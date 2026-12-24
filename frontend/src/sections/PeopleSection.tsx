@@ -5,23 +5,31 @@ import { Avatar } from '../components/ui/Avatar'
 import { Button } from '../components/ui/Button'
 
 export function PeopleSection({
+  billRevision,
   people,
   portions,
   onAddMany,
   onRename,
   onDelete,
 }: {
+  billRevision?: string
   people: Person[]
   portions: Portion[]
   onAddMany: (names: string[]) => Promise<string[]>
-  onRename: (personId: string, name: string) => Promise<void>
-  onDelete: (personId: string) => Promise<void>
+  onRename: (personId: string, name: string, revision?: string) => Promise<void>
+  onDelete: (personId: string, revision?: string) => Promise<void>
 }) {
   const [bulkOpen, setBulkOpen] = useState(people.length === 0)
   const [bulkText, setBulkText] = useState('')
   const [bulkError, setBulkError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; revision?: string } | null>(null)
+  const [failedRemoval, setFailedRemoval] = useState(false)
+  async function remove(id: string, revision?: string) {
+    setConfirmDelete(null)
+    setFailedRemoval(false)
+    try { await onDelete(id, revision) } catch { setFailedRemoval(true) }
+  }
 
   async function submitBulk() {
     const seen = new Set<string>()
@@ -55,24 +63,17 @@ export function PeopleSection({
 
   return (
     <div className="flex flex-col gap-3">
+      {failedRemoval && <p role="alert" className="text-sm text-danger">Could not remove that person. Check the current bill and try again.</p>}
       {people.length > 0 && (
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
           {people.map((p) => (
             <li key={p.id} className="flex items-center gap-3 p-3">
               <Avatar name={p.name} sortOrder={p.sortOrder} size={36} />
-              <input
-                defaultValue={p.name}
-                onBlur={(e) => {
-                  const next = e.target.value.trim()
-                  if (next && next !== p.name) void onRename(p.id, next)
-                  else e.target.value = p.name
-                }}
-                className="min-w-0 flex-1 border-none bg-transparent focus:outline-none"
-              />
-              {confirmDelete === p.id ? (
+              <PersonName person={p} billRevision={billRevision} onRename={onRename} />
+              {confirmDelete?.id === p.id ? (
                 <div className="flex items-center gap-2 text-xs">
                   <span className="text-danger">Remove?</span>
-                  <button type="button" className="font-medium text-danger" onClick={() => void onDelete(p.id).then(() => setConfirmDelete(null))}>
+                  <button type="button" className="font-medium text-danger" onClick={() => void remove(p.id, confirmDelete.revision)}>
                     Yes
                   </button>
                   <button type="button" className="text-foreground-subtle" onClick={() => setConfirmDelete(null)}>
@@ -85,8 +86,8 @@ export function PeopleSection({
                   aria-label={`Remove ${p.name}`}
                   className="text-foreground-subtle"
                   onClick={() => {
-                    if (personHasPortions(p.id)) setConfirmDelete(p.id)
-                    else void onDelete(p.id)
+                    if (personHasPortions(p.id)) setConfirmDelete({ id: p.id, revision: billRevision })
+                    else void remove(p.id, billRevision)
                   }}
                 >
                   <Trash2 size={16} />
@@ -125,4 +126,43 @@ export function PeopleSection({
       )}
     </div>
   )
+}
+
+function PersonName({ person, billRevision, onRename }: {
+  person: Person
+  billRevision?: string
+  onRename: (id: string, name: string, revision?: string) => Promise<void>
+}) {
+  const [draft, setDraft] = useState<{ value: string; revision?: string }>()
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  async function save(revision?: string) {
+    const name = draft?.value.trim()
+    if (!name || name === person.name) {
+      setDraft(undefined)
+      setFailed(false)
+      return
+    }
+    setBusy(true)
+    try {
+      await onRename(person.id, name, revision)
+      setDraft(undefined)
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="min-w-0 flex-1">
+    <input aria-label={`Name for ${person.name}`} value={draft?.value ?? person.name} readOnly={busy}
+      onChange={event => setDraft({ value: event.target.value, revision: draft ? draft.revision : billRevision })}
+      onBlur={() => { if (draft && !failed) void save(draft.revision) }}
+      className="w-full border-none bg-transparent focus:outline-none" />
+    {failed && <div className="text-xs">
+      <p role="alert">Couldn’t save. Current name is {person.name}.</p>
+      <Button variant="ghost" disabled={busy} onClick={() => void save(billRevision)}>Retry</Button>
+      <Button variant="ghost" disabled={busy} onClick={() => { setDraft(undefined); setFailed(false) }}>Discard</Button>
+    </div>}
+  </div>
 }

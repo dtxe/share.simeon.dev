@@ -40,6 +40,7 @@ function ReceiptProgress({ stage }: { stage: ReceiptStage }) {
 }
 
 export function ReceiptSection({
+  billRevision,
   hasReceipt,
   loading,
   receiptUrl,
@@ -59,6 +60,7 @@ export function ReceiptSection({
   onDraftUpdate,
   onDone,
 }: {
+  billRevision?: string
   hasReceipt: boolean
   loading: boolean
   receiptUrl: string | null
@@ -70,7 +72,7 @@ export function ReceiptSection({
   retryable: boolean
   onUpload: (file: File) => Promise<void>
   onAddDish: (dish: { name: string; unitPriceCents: number }) => Promise<void>
-  onUpdateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => Promise<void>
+  onUpdateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>, revision?: string) => Promise<void>
   onDeleteDish: (dishId: string, saved: Promise<boolean>) => Promise<void>
   deleteDisabled?: boolean
   onDraftChange: (pending: boolean) => void
@@ -200,7 +202,7 @@ export function ReceiptSection({
           </>
         )}
         {dishes.map((d) => (
-          <DishEditorRow key={d.id} dish={d} trackEdit={trackEdit} onUpdate={(patch) => onUpdateDish(d.id, patch)} deleteDisabled={deleteDisabled} onDelete={(saved) => onDeleteDish(d.id, saved)} />
+          <DishEditorRow key={d.id} dish={d} billRevision={billRevision} trackEdit={trackEdit} onUpdate={(patch, revision) => revision ? onUpdateDish(d.id, patch, revision) : onUpdateDish(d.id, patch)} deleteDisabled={deleteDisabled} onDelete={(saved) => onDeleteDish(d.id, saved)} />
         ))}
         <AddDishRow onAdd={onAddDish} initialDraft={initialDraft} onDraftUpdate={onDraftUpdate} disabled={busy} onDraftChange={setAdding} />
       </div>
@@ -226,15 +228,17 @@ function ShimmerRow() {
 }
 
 function DishEditorRow({
+  billRevision,
   dish,
   trackEdit,
   onUpdate,
   onDelete,
   deleteDisabled,
 }: {
+  billRevision?: string
   dish: Dish
   trackEdit: () => () => void
-  onUpdate: (patch: Partial<{ name: string; unitPriceCents: number }>) => Promise<void>
+  onUpdate: (patch: Partial<{ name: string; unitPriceCents: number }>, revision?: string) => Promise<void>
   onDelete: (saved: Promise<boolean>) => Promise<void>
   deleteDisabled?: boolean
 }) {
@@ -247,6 +251,7 @@ function DishEditorRow({
   const pending = useRef<Promise<boolean> | null>(null)
   // Keep failed edits pending until saved, discarded or removed with the row.
   const dirty = editedName != null || editedPrice != null
+  const started = useRef(billRevision)
   useEffect(() => {
     if (dirty) return trackEdit()
   }, [dirty, trackEdit])
@@ -272,7 +277,7 @@ function DishEditorRow({
       return Promise.resolve(true)
     }
     setSaving(true)
-    pending.current = onUpdate(patch).then(() => {
+    pending.current = onUpdate(patch, started.current).then(() => {
       setName(undefined)
       setPriceDollars(undefined)
       return true
@@ -291,7 +296,7 @@ function DishEditorRow({
       <input
         data-item-name
         value={name}
-        onChange={(e) => { setError(''); setName(e.target.value) }}
+        onChange={(e) => { if (!dirty) started.current = billRevision; setError(''); setName(e.target.value) }}
         readOnly={saving}
         onBlur={() => { if (!error) void commit() }}
         placeholder="Item name"
@@ -300,7 +305,7 @@ function DishEditorRow({
       />
       <input
         value={priceDollars}
-        onChange={(e) => { setError(''); setPriceDollars(e.target.value) }}
+        onChange={(e) => { if (!dirty) started.current = billRevision; setError(''); setPriceDollars(e.target.value) }}
         readOnly={saving}
         onBlur={() => { if (!error) void commit() }}
         inputMode="decimal"
@@ -313,7 +318,8 @@ function DishEditorRow({
       </button>
       {error && <div className="w-full text-xs">
         <p role="alert" className="text-danger">{error}</p>
-        <Button size="sm" variant="ghost" onClick={() => void commit()}>Retry</Button>
+        {started.current !== billRevision && <p>Saved item · {dish.name} · {formatCents(dish.unitPriceCents)}</p>}
+        <Button size="sm" variant="ghost" onClick={() => { started.current = billRevision; void commit() }}>Retry</Button>
         <Button size="sm" variant="ghost" onClick={() => {
           setName(undefined)
           setPriceDollars(undefined)

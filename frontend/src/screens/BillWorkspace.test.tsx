@@ -12,7 +12,7 @@ vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
 vi.mock('../lib/image', () => ({ toUploadableImage: async (file: File) => file }))
 
 const detail: SessionDetail = {
-  session: { id: 'test', title: 'Example', restaurantName: null, billDate: null, subtotalCents: 100,
+  session: { billRevision: '1', id: 'test', title: 'Example', restaurantName: null, billDate: null, subtotalCents: 100,
     totalPaidCents: 100, notes: null, hasReceipt: false, shareLinkExists: false,
     shareLinkAvailable: false, shareUrl: null, createdAt: '2026-11-09', updatedAt: '2026-11-09' },
   people: [{ id: 'alex', sessionId: 'test', name: 'Alex', sortOrder: 0 }],
@@ -101,7 +101,7 @@ it.each(['first upload', 're-upload'])('shows both receipt steps and prevents co
   let finishUpload!: () => void
   let finishScan!: (result: Awaited<ReturnType<typeof api.extract>>) => void
   vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
-  vi.spyOn(api, 'uploadReceipt').mockReturnValue(new Promise(resolve => { finishUpload = resolve }))
+  vi.spyOn(api, 'uploadReceipt').mockReturnValue(new Promise(resolve => { finishUpload = () => resolve('2') }))
   const extract = vi.spyOn(api, 'extract').mockReturnValue(new Promise(resolve => { finishScan = resolve }))
   const add = vi.spyOn(api, 'addDish')
   const user = scan === 'first upload' ? mountNew() : userEvent.setup()
@@ -155,7 +155,7 @@ it.each([422, 429, 503])('confirms the photo was saved on processing error %i', 
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
   vi.spyOn(api, 'getSession').mockResolvedValue({ ...scannedBill, dishes: [] })
-  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
+  vi.spyOn(api, 'uploadReceipt').mockResolvedValue('2')
   vi.spyOn(api, 'extract').mockRejectedValue(new ApiError(code, '10 scans per hour'))
   const user = mountNew()
   await user.upload(document.querySelector('input[type=file]') as HTMLInputElement, receiptPhoto)
@@ -223,7 +223,7 @@ it('keeps Tab context and waits for draft saves and refreshed source data before
   expect((screen.getByRole('button', { name: 'Back to Tab' }) as HTMLButtonElement).disabled).toBe(true)
   vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, session: { ...detail.session, totalPaidCents: 200 } })
   fireEvent.blur(input)
-  await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith('test', { totalPaidCents: 200 }))
+  await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith('test', { totalPaidCents: 200, billRevision: '1' }))
   expect((screen.getByRole('button', { name: 'Saving changes…' }) as HTMLButtonElement).disabled).toBe(true)
   await act(async () => { finish() })
   await waitFor(() => expect((screen.getByRole('button', { name: 'Back to Tab' }) as HTMLButtonElement).disabled).toBe(false))
@@ -233,7 +233,7 @@ it('keeps Tab context and waits for draft saves and refreshed source data before
 
 it('does not navigate back to a new bill when a scan finishes after leaving the workspace', async () => {
   vi.spyOn(api, 'createSession').mockResolvedValue(detail.session)
-  vi.spyOn(api, 'uploadReceipt').mockResolvedValue(undefined)
+  vi.spyOn(api, 'uploadReceipt').mockResolvedValue('2')
   vi.spyOn(api, 'getSession').mockResolvedValue(detail)
   let finish!: (result: { items: [] }) => void
   vi.spyOn(api, 'extract').mockReturnValue(new Promise((resolve) => { finish = resolve }))
@@ -305,12 +305,12 @@ it('waits for a blur save before deleting and prevents review during deletion', 
   await user.clear(price)
   await user.type(price, '4.20')
   await user.click(screen.getByRole('button', { name: 'Remove Food' }))
-  expect(save).toHaveBeenCalledExactlyOnceWith('food', { unitPriceCents: 420 })
+  expect(save).toHaveBeenCalledExactlyOnceWith('food', { unitPriceCents: 420 }, '1')
   expect(remove).not.toHaveBeenCalled()
   expect((screen.getByRole('button', { name: 'Review split' }) as HTMLButtonElement).disabled).toBe(true)
   await act(async () => finish())
   await screen.findByText('Removed Food')
-  expect(remove).toHaveBeenCalledExactlyOnceWith('food')
+  expect(remove).toHaveBeenCalledExactlyOnceWith('food', '1')
   expect(client.getQueryData(['session', 'test'])).toMatchObject({ dishes: [] })
 })
 
@@ -459,7 +459,7 @@ it('offers quick undo for a price edit, reconciles the row and preserves unsaved
   await user.type(price, '0')
   await user.tab()
   await screen.findByText('Edited Food. Undo available.')
-  expect(api.updateDish).toHaveBeenCalledExactlyOnceWith('food', { unitPriceCents: 0 })
+  expect(api.updateDish).toHaveBeenCalledExactlyOnceWith('food', { unitPriceCents: 0 }, '1')
   expect(price.value).toBe('0.00')
   await user.type(screen.getByLabelText('Item name'), 'Draft')
   client.setQueryData(['breakdown', 'test'], {})
@@ -515,4 +515,18 @@ it('refreshes a conflicting edit and blocks review until it knows the new amount
   await screen.findByText(/This edit can no longer be undone/)
   expect((screen.getByLabelText('Price for Food') as HTMLInputElement).value).toBe('2.75')
   expect(screen.queryByText(/Recent edits ·/)).toBeNull()
+})
+
+it('refreshes the photo and warns when a replacement leaves the old items behind', async () => {
+  const session = { ...detail.session, hasReceipt: true, receiptVersion: '1' }
+  const client = mount({ ...detail, session })
+  await openItems()
+  expect(screen.getByAltText('Receipt').getAttribute('src')).toBe(api.receiptUrl('test', '1'))
+  act(() => {
+    client.setQueryData(['session', 'test'], {
+      ...detail, session: { ...session, billRevision: '3', receiptVersion: '2', itemsNeedReview: true },
+    })
+  })
+  await screen.findByText('Provisional split')
+  expect(screen.getByAltText('Receipt').getAttribute('src')).toBe(api.receiptUrl('test', '2'))
 })

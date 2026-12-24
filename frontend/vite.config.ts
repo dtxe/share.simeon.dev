@@ -8,6 +8,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     proxy: {
+      '/agent.md': 'http://backend:8080',
       '/api': {
         target: 'http://backend:8080',
         changeOrigin: true,

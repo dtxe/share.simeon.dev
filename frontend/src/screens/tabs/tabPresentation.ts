@@ -3,12 +3,12 @@ import { formatCents } from '../../lib/split.ts'
 
 export type DisplayBill = Omit<TabBill, 'id' | 'payerId'> & { id?: string; key?: string }
 export type BillIssue = {
-  kind: 'total' | 'items' | 'difference'
+  kind: 'total' | 'items' | 'difference' | 'review' | 'empty'
   badge: string
   explanation: string
   publicExplanation: string
   action: string
-  section: 'total' | 'assign' | 'receipt'
+  section: 'total' | 'people' | 'assign' | 'receipt'
 }
 
 export function plural(count: number, singular: string, pluralForm = `${singular}s`) {
@@ -17,6 +17,23 @@ export function plural(count: number, singular: string, pluralForm = `${singular
 
 export function billIssues(bill: DisplayBill): BillIssue[] {
   const issues: BillIssue[] = []
+  if (bill.dishCount === 0 || bill.peopleCount === 0) {
+    const items = bill.dishCount === 0
+    issues.push({
+      kind: 'empty', badge: items ? 'No items' : 'No people',
+      explanation: items ? 'Add items before splitting this bill.' : 'Add people to split this bill.',
+      publicExplanation: items ? 'The sender still needs to add items.' : 'The sender still needs to add people.',
+      action: items ? 'Add items' : 'Add people', section: items ? 'receipt' : 'people',
+    })
+  }
+  if (bill.itemsNeedReview || bill.totalNeedsReview || bill.totalSource === 'derived') {
+    issues.push({
+      kind: 'review', badge: 'Provisional',
+      explanation: 'Verify the receipt and total before relying on these shares.',
+      publicExplanation: 'These shares are provisional until the receipt is checked.',
+      action: 'Review receipt', section: bill.itemsNeedReview ? 'receipt' : 'total',
+    })
+  }
   if (bill.missingTotal || bill.totalPaidCents === null) {
     issues.push({
       kind: 'total', badge: 'Total not entered',
@@ -60,9 +77,10 @@ export function billIssues(bill: DisplayBill): BillIssue[] {
 export function billTotalNote(bill: DisplayBill): string | null {
   const { title, allocationGapCents: gap } = bill
   if (bill.missingTotal || bill.totalPaidCents === null) return `Excludes ${title} — total not entered.`
-  if (gap > 0) return `${formatCents(gap)} left to split from ${title}.`
-  if (gap < 0) return `Shares for ${title} exceed the bill total by ${formatCents(-gap)}.`
-  return null
+  const review = bill.itemsNeedReview || bill.totalNeedsReview || bill.totalSource === 'derived' ? ' Check the receipt. This total is provisional.' : ''
+  if (gap > 0) return `${formatCents(gap)} left to split from ${title}.${review}`
+  if (gap < 0) return `Shares for ${title} exceed the bill total by ${formatCents(-gap)}.${review}`
+  return review ? `${title} ·${review}` : null
 }
 
 export function knownPersonAmount(amount: number, bills: DisplayBill[]): number | null {
@@ -70,7 +88,7 @@ export function knownPersonAmount(amount: number, bills: DisplayBill[]): number 
 }
 
 export function personHasOpenAmounts(bills: DisplayBill[]): boolean {
-  return bills.some(bill => bill.missingTotal || bill.totalPaidCents === null || bill.unassignedDishCount > 0 || bill.allocationGapCents !== 0)
+  return bills.some(bill => billIssues(bill).length > 0)
 }
 
 export function billFixHref(billId: string, tabId: string, section: BillIssue['section']) {

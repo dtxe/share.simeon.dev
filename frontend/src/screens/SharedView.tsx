@@ -14,7 +14,7 @@ export default function SharedView() {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['publicView', token],
     queryFn: () => api.getPublicView(token!),
-    enabled: !!token,
+    enabled: !!token, refetchOnWindowFocus: true,
   })
 
   if (isLoading) {
@@ -43,6 +43,7 @@ export default function SharedView() {
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 p-5">
       <IncompleteSplit readiness={readiness} />
+      {data.provisional && <p role="status" className="rounded-lg bg-warning-soft p-3 text-sm">These shares are provisional until the receipt is checked.</p>}
       <header className="pt-4 text-center">
         <h1 className="text-2xl font-semibold">{data.title ?? data.restaurantName ?? 'Bill split'}</h1>
         {data.billDate && <p className="text-sm text-foreground-muted">{formatDate(data.billDate, true)}</p>}
@@ -91,7 +92,7 @@ export default function SharedView() {
 
       {data.hasReceipt && (
         <div className="flex justify-center">
-          <ReceiptImage src={api.publicReceiptUrl(token!)} size={128} />
+          <ReceiptImage src={api.publicReceiptUrl(token!, data.receiptVersion)} size={128} />
         </div>
       )}
 

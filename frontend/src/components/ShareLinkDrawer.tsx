@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Drawer } from 'vaul'
 import { Check, ChevronDown, Copy, Link2, Link2Off, Share2, X } from 'lucide-react'
+import { agentGuideURL } from '../lib/agent'
 import { Button } from './ui/Button'
 
 export function ShareLinkDrawer({
   open, onOpenChange, shareUrl, shareLinkExists, shareLinkAvailable,
   rotateConfirm, onRotateConfirmChange, onRotate, rotating, revoking = false,
-  title = 'Share this split', accessOptions, editing = false, disclosure, onRevoke, onCreate, error,
+  title = 'Share this split', accessOptions, editing = false, agentEnabled = false, disclosure, onRevoke, onCreate, error,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -21,17 +22,25 @@ export function ShareLinkDrawer({
   title?: string
   accessOptions?: ReactNode
   editing?: boolean
+  agentEnabled?: boolean
   disclosure?: string
   onRevoke?: () => void
   onCreate?: () => void
   error?: string | null
 }) {
   const busy = rotating || revoking
+  const [manualPrompt, setManualPrompt] = useState(false)
+  const agentPrompt = editing && agentEnabled && shareUrl
+    ? `Read ${agentGuideURL()} and use Share’s HTTP API for this Tab. Keep the edit link private. Before adding photos, name the Tab and say who can see them once for the batch, then proceed.
+Edit link ${shareUrl}
+My instructions: `
+    : ''
   const [copied, setCopied] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [revokeConfirm, setRevokeConfirm] = useState(false)
   useEffect(() => {
     if (!open) return
+    setManualPrompt(false)
     setCopied(false)
     setFeedback('')
     setRevokeConfirm(false)
@@ -45,6 +54,16 @@ export function ShareLinkDrawer({
       setCopied(true)
       setFeedback('Link copied.')
     } catch { setFeedback('Could not copy. Select the link below and copy it manually.') }
+  }
+  async function copyPrompt() {
+    try {
+      await navigator.clipboard.writeText(agentPrompt)
+      setManualPrompt(false)
+      setFeedback('Instructions and edit link copied. Paste into chat and add your request.')
+    } catch {
+      setManualPrompt(true)
+      setFeedback('Select and copy the instructions below.')
+    }
   }
   async function send() {
     if (!shareUrl) return
@@ -70,6 +89,11 @@ export function ShareLinkDrawer({
         {feedback && <p role="status" className="mb-3 text-sm">{feedback}</p>}
         {shareUrl && shareLinkAvailable ? <div className="space-y-3">
           <Button className="w-full" disabled={busy} onClick={() => void copy()}>{copied ? <Check size={17} aria-hidden="true" /> : <Copy size={17} aria-hidden="true" />}{copied ? 'Copied' : 'Copy link'}</Button>
+          {agentPrompt && <>
+            <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void copyPrompt()}><Copy size={17} aria-hidden="true" />Copy for an agent</Button>
+            <p className="text-xs text-foreground-muted">Copies the edit link and <a className="underline" href={agentGuideURL()} target="_blank" rel="noreferrer">instructions</a>. Your chat may keep the link. Turn it off under Manage link access.</p>
+            {manualPrompt && <textarea className="w-full rounded-lg border border-border bg-background p-2 text-sm" rows={5} aria-label="Instructions and edit link" readOnly value={agentPrompt} onFocus={event => event.target.select()} />}
+          </>}
           {typeof navigator.share === 'function' && <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void send()}><Share2 size={17} aria-hidden="true" />Send…</Button>}
           <label className="block text-xs text-foreground-muted">{editing ? 'Guest edit link' : 'Share link'}<input aria-label={editing ? 'Guest edit link' : 'Share link'} readOnly value={shareUrl} onFocus={event => event.target.select()} className="mt-1 min-h-11 w-full rounded-lg border border-border bg-background px-3 font-receipt text-xs text-foreground" /></label>
         </div> : <div className="space-y-3 text-sm">

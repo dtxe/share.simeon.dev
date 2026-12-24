@@ -242,7 +242,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     <ConfirmPerson tab={tab} personId={confirmPerson} onClose={() => setConfirmPerson(null)} onConfirmed={setNotice} />
     <ShareLinkDrawer open={shareOpen} onOpenChange={setShareOpen} title="Share this Tab"
       accessOptions={<SegmentedControl aria-label="Link access" value={access} onChange={openSharing} options={[{ value: 'view', label: 'View only' }, { value: 'edit', label: 'Can edit' }]} />}
-      editing={editing}
+      editing={editing} agentEnabled={tab.agentEnabled}
       disclosure={editing
         ? 'Anyone with this link can edit the Tab, change its original bills and splits, and add or replace receipts. Changes also appear wherever those bills are shared. Guests can see payers and balances. Only you can record payments and see payment history.'
         : 'Anyone with this link can see the Tab note, shares, payers, balances and receipt photos. Payment history stays private.'}

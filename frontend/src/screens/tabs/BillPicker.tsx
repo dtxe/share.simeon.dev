@@ -17,7 +17,7 @@ export function BillInfo({ bill }: { bill: SessionSummary }) {
     </span>
     {bill.totalPaidCents == null ? <Badge tone="attention">No total</Badge> : <span className="shrink-0 text-right">
       <span className="block font-receipt text-sm font-medium">{formatCents(bill.totalPaidCents)}</span>
-      <span className="block text-xs text-foreground-muted">Total paid</span>
+      <span className="block text-xs text-foreground-muted">{bill.totalSource === 'derived' || bill.itemsNeedReview || bill.totalNeedsReview ? 'Provisional' : 'Total paid'}</span>
     </span>}
   </>
 }

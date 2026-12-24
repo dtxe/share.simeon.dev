@@ -72,6 +72,7 @@ function GuestSummary({ token, tab }: { token: string; tab: GuestTabDetail }) {
       <Button variant="ghost" onClick={() => { save.reset(); setDraft({ title: tab.title, notes: tab.notes ?? '', revision: tab.revision }) }}><Pencil size={16} />Edit Tab</Button>
     </div>
     <h1 className="break-words text-xl font-semibold">{tab.title}</h1>
+    {tab.agentEnabled && <a href="/agent.md" rel="help noreferrer" className="text-sm text-primary underline">Agent instructions</a>}
     {tab.notes && <p className="whitespace-pre-wrap break-words text-sm">{tab.notes}</p>}
     <TabTotalsCard bills={tab.bills} totals={tab.totals} />
     {tab.people[0]?.balanceCents != null && <section className={card}><BalanceList people={tab.people} /></section>}

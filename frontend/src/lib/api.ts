@@ -6,7 +6,17 @@ import type {
   RegistrationResponseJSON,
 } from '@simplewebauthn/browser'
 
-export interface SessionSummary {
+export interface ReceiptReview {
+  itemsNeedReview?: boolean
+  totalNeedsReview?: boolean
+  totalSource?: 'derived' | 'scanned' | 'entered' | 'unknown'
+}
+
+export interface SessionSummary extends ReceiptReview {
+  billRevision?: string
+  currencyReview?: boolean
+  receiptVersion?: string
+  receiptKind?: 'photo' | 'pdf_preview' | 'none' | 'unknown'
   id: string
   title: string | null
   restaurantName: string | null
@@ -91,13 +101,15 @@ export type TabPaymentChange = { revision: string } & (
   | { payment: TabPaymentInput }
   | { removePaymentId: string }
 )
-export interface TabBill {
+export interface TabBill extends ReceiptReview {
+  dishCount?: number; peopleCount?: number
   payerId: string | null
   id: string; title: string; billDate: string | null; subtotalCents: number; totalPaidCents: number | null
   allocatedCents: number; allocationGapCents: number; unassignedDishCount: number; missingTotal: boolean
 }
 export interface TabListItem { id: string; title: string; billCount: number; createdAt: string; updatedAt: string }
 export interface TabDetail {
+  agentEnabled?: boolean
   id: string; title: string; notes: string | null; revision: string; createdAt: string; updatedAt: string
   shareLinkExists: boolean; shareUrl: string | null; editUrl?: string; bills: TabBill[]
   payments: (TabPaymentInput & { id: string; createdAt: string })[]
@@ -138,19 +150,23 @@ const CSRF_HEADERS = { 'X-Requested-With': 'XMLHttpRequest' }
 // Dynamic path segments (session/person/dish ids, share tokens) come from
 // route params or server responses — encode them so a value containing
 // `/`, `?`, `#`, etc. can't reshape the request path.
+function ifMatch(revision?: string) {
+  return revision ? { headers: { 'If-Match': `"${revision}"` } } : {}
+}
+
 function enc(segment: string): string {
   return encodeURIComponent(segment)
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
   const generation = identityGeneration()
   const identityRequest = path === '/auth/otp/verify' || path === '/auth/email-link/verify' || path === '/auth/logout' || path.startsWith('/auth/passkey/login/verify')
   const csrfHeaders = method === 'GET' || method === 'HEAD' ? {} : CSRF_HEADERS
   const res = await fetch(`/api${path}`, {
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...csrfHeaders, ...init?.headers },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders, ...init?.headers },
   })
   if (!identityRequest && generation !== identityGeneration()) throw new Error('Identity changed')
   if (!res.ok) {
@@ -179,9 +195,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return result
 }
 
-export type GuestTabDetail = Pick<TabDetail, 'id' | 'title' | 'notes' | 'revision' | 'bills' | 'billPeople' | 'people' | 'suggestedPeople' | 'totals'>
+export type GuestTabDetail = Pick<TabDetail, 'agentEnabled' | 'id' | 'title' | 'notes' | 'revision' | 'bills' | 'billPeople' | 'people' | 'suggestedPeople' | 'totals'>
 type GuestSession = Omit<SessionDetail, 'session' | 'recentEdits' | 'recentlyRemoved'> & {
-  session: Pick<SessionSummary, 'id' | 'title' | 'restaurantName' | 'subtotalCents' | 'totalPaidCents' | 'hasReceipt'>
+  session: ReceiptReview & Pick<SessionSummary, 'billRevision' | 'receiptKind' | 'currencyReview' | 'receiptVersion' | 'id' | 'title' | 'restaurantName' | 'subtotalCents' | 'totalPaidCents' | 'hasReceipt'>
 }
 
 function billEditor<Detail, Created>(prefix: string) {
@@ -192,27 +208,34 @@ function billEditor<Detail, Created>(prefix: string) {
     getSession: (id: string) => send<Detail>(`/sessions/${enc(id)}`),
     updateSession: (
       id: string,
-      patch: Partial<{ title: string; restaurantName: string; billDate: string; totalPaidCents: number; notes: string }>,
+      patch: Partial<{ billRevision: string; confirmItems: boolean; title: string; restaurantName: string; billDate: string; totalPaidCents: number; notes: string }>,
     ) => send<void>(`/sessions/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 
     addPerson: (sessionId: string, name: string) =>
       send<Person>(`/sessions/${enc(sessionId)}/people`, { method: 'POST', body: JSON.stringify({ name }) }),
-    renamePerson: (personId: string, name: string) =>
-      send<void>(`/people/${enc(personId)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
-    deletePerson: (personId: string) => send<void>(`/people/${enc(personId)}`, { method: 'DELETE' }),
+    renamePerson: (personId: string, name: string, revision?: string) =>
+      send<void>(`/people/${enc(personId)}`, { method: 'PATCH', ...ifMatch(revision), body: JSON.stringify({ name }) }),
+    deletePerson: (personId: string, revision?: string) => send<void>(`/people/${enc(personId)}`, { method: 'DELETE', ...ifMatch(revision) }),
 
     addDish: (sessionId: string, dish: { name: string; unitPriceCents: number }) =>
       send<Dish>(`/sessions/${enc(sessionId)}/dishes`, { method: 'POST', body: JSON.stringify(dish) }),
-    updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) =>
-      send<{ editId: string } | void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-    deleteDish: (dishId: string) => send<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE' }),
+    updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>, revision?: string) =>
+      send<{ editId: string } | void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', ...ifMatch(revision), body: JSON.stringify(patch) }),
+    deleteDish: (dishId: string, revision?: string) => send<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE', ...ifMatch(revision) }),
 
-    upsertPortion: (dishId: string, personId: string, shares: number) =>
-      send<void>('/portions', { method: 'PUT', body: JSON.stringify({ dishId, personId, shares }) }),
+    upsertPortion: (dishId: string, personId: string, shares: number, revision?: string) =>
+      send<void>('/portions', { method: 'PUT', ...ifMatch(revision), body: JSON.stringify({ dishId, personId, shares }) }),
 
-    uploadReceipt: async (sessionId: string, file: File | Blob) => {
+    splitEvenly: (sessionId: string, billRevision: string, dishId: string, people: Person[]) =>
+      send<void>(`/sessions/${enc(sessionId)}/assignments`, {
+        method: 'PUT',
+        body: JSON.stringify({ billRevision, assignment: { dishId, shares: people.map(p => ({ personId: p.id, shares: 1 })) } }),
+      }),
+
+    uploadReceipt: async (sessionId: string, file: File | Blob, billRevision?: string) => {
       const form = new FormData()
       form.append('receipt', file, 'receipt.jpg')
+      if (billRevision) form.append('billRevision', billRevision)
       const res = await fetch(`/api${prefix}/sessions/${enc(sessionId)}/receipt`, {
         method: 'POST',
         credentials,
@@ -230,10 +253,11 @@ function billEditor<Detail, Created>(prefix: string) {
         throw new ApiError(res.status, message || `Upload failed: HTTP ${res.status}.`)
       }
       if (!prefix) window.dispatchEvent(new Event('share:bill-changed'))
+      return (await res.json() as { billRevision: string }).billRevision
     },
-    receiptUrl: (sessionId: string) => `/api${prefix}/sessions/${enc(sessionId)}/receipt`,
+    receiptUrl: (sessionId: string, revision?: string) => `/api${prefix}/sessions/${enc(sessionId)}/receipt${revision ? '?v=' + enc(revision) : ''}`,
 
-    extract: (sessionId: string) =>
+    extract: (sessionId: string, revision: string) =>
       send<{
         restaurantName?: string
         date?: string
@@ -242,7 +266,7 @@ function billEditor<Detail, Created>(prefix: string) {
         tipCents?: number
         totalPaidCents?: number
         items: { name: string; priceCents: number }[]
-      }>(`/sessions/${enc(sessionId)}/extract`, { method: 'POST' }),
+      }>(`/sessions/${enc(sessionId)}/extract`, { method: 'POST', headers: { 'If-Match': `"${revision}"` } }),
   }
 }
 
@@ -276,7 +300,7 @@ export const api = {
   publicTabReceiptUrl: (token: string, key: string) => `/api/tab-view/${enc(token)}/receipts/${enc(key)}`,
   getPublicTab: (token: string) => request<PublicTabView>(`/tab-view/${enc(token)}`, { credentials: 'omit' }),
   deleteSession: (id: string) => request<void>(`/sessions/${enc(id)}`, { method: 'DELETE' }),
-  getMe: () => request<{ email: string | null; hasEmail: boolean; hasBills: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),
+  getMe: () => request<{ email: string | null; hasEmail: boolean; hasBills: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean; agentEnabled?: boolean }>('/me'),
   getMyBills: () => request<SessionSummary[]>('/me/bills'),
 
   beginPasskeyRegistration: () =>
@@ -336,13 +360,15 @@ export const api = {
       subtotalCents: number
       totalPaidCents: number | null
       notes: string | null
+      receiptVersion?: string
+      provisional?: boolean
       hasReceipt: boolean
       people: { id: string; name: string; sortOrder: number }[]
       dishes?: { id: string; name: string; unitPriceCents: number }[]
       portions?: { dishId: string; personId: string; shares: number }[]
       result: BreakdownResult
     }>(`/view/${enc(token)}`),
-  publicReceiptUrl: (token: string) => `/api/view/${enc(token)}/receipt`,
+  publicReceiptUrl: (token: string, revision?: string) => `/api/view/${enc(token)}/receipt${revision ? '?v=' + enc(revision) : ''}`,
 }
 
 export { ApiError }

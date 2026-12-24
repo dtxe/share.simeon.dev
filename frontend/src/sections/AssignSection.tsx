@@ -40,7 +40,7 @@ export function AssignSection({
 
   const totalSharesByDish = useMemo(() => {
     const map: Record<string, number> = {}
-    for (const p of portions) map[p.dishId] = (map[p.dishId] ?? 0) + p.shares
+    for (const p of portions) map[p.dishId] = Math.round(((map[p.dishId] ?? 0) + p.shares) * 100) / 100
     return map
   }, [portions])
 

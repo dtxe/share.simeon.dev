@@ -248,7 +248,7 @@ function Settlement({ id }: { id: string }) {
 
       {session?.hasReceipt && id && (
         <div className="flex justify-center">
-          <ReceiptImage src={api.receiptUrl(id, session.billRevision)} size={128} />
+          <ReceiptImage src={api.receiptUrl(id, session.receiptVersion)} size={128} />
         </div>
       )}
 

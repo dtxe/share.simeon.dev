@@ -32,6 +32,7 @@ type ReceiptFlow = { stage: ReceiptStage; error: string | null; retryable: boole
 const IDLE_RECEIPT_FLOW: ReceiptFlow = { stage: 'idle', error: null, retryable: false }
 
 function extractErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409) return err.message + ' Review the refreshed bill.'
   if (err instanceof ApiError && err.status === 429) {
     return `Photo uploaded. ${err.message || 'Scanning is temporarily limited'}. Add items below.`
   }
@@ -73,6 +74,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   const ensure = useEnsureSession(routeId, editor.createSession)
   const [writeCount, setWriteCount] = useState(0)
   const [billName, setBillName] = useState<string | null>(null)
+  const [nameRevision, setNameRevision] = useState<string>()
   const [nameError, setNameError] = useState('')
   const [totalHasDraft, setTotalHasDraft] = useState(false)
   const pendingPortions = useIsMutating({ mutationKey: ['portions', routeId] })
@@ -100,7 +102,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     queryKey: ['session', routeId],
     queryFn: () => editor.getSession(routeId!),
     enabled: !!routeId,
-    refetchOnWindowFocus: !!guest,
+    refetchOnWindowFocus: true,
   })
 
   const session = data?.session
@@ -258,18 +260,18 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
       id = await ensure()
       setReceiptFlow(id, { stage: 'uploading', error: null, retryable: false })
 
-      await editor.uploadReceipt(id, uploadable)
+      const revision = await editor.uploadReceipt(id, uploadable, session?.billRevision)
       phase = 'extract'
       setReceiptFlow(id, { stage: 'parsing', error: null, retryable: false })
       invalidate(id)
-      const result = await editor.extract(id)
+      const result = await editor.extract(id, revision)
       invalidate(id)
       setReceiptFlow(id, { stage: 'done', error: result.items.length === 0 ? 'No items detected — add them below.' : null, retryable: false })
     } catch (err) {
       console.error('[receipt] upload failed', { phase, inputType: file.type, inputSize: file.size, error: err })
-      setReceiptFlow(id ?? currentKey, { stage: 'failed', error: phase === 'upload' ? uploadErrorMessage(err) : extractErrorMessage(err), retryable: phase === 'extract' ? !isExtractRefused(err) : true })
+      setReceiptFlow(id ?? currentKey, { stage: 'failed', error: phase === 'upload' ? uploadErrorMessage(err) : extractErrorMessage(err), retryable: !(err instanceof ApiError && err.status === 409) && (phase !== 'extract' || !isExtractRefused(err)) })
     } finally {
-      if (guest && id && phase === 'upload') void invalidate(id)
+      if (id) void invalidate(id)
       if (id) openCreatedBill(id)
     }
   }
@@ -282,8 +284,11 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     await invalidate(id)
     openCreatedBill(id, true)
   })
-  const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
-    const result = await editor.updateDish(dishId, patch)
+  const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>, revision?: string) => write(async () => {
+    const result = await editor.updateDish(dishId, patch, revision).catch(async error => {
+      if (routeId && error instanceof ApiError && error.status === 409) await invalidate(routeId)
+      throw error
+    })
     if (routeId) {
       await invalidate(routeId)
       if (qc.getQueryState(['session', routeId])?.status === 'error') throw new Error('Could not refresh item')
@@ -305,13 +310,11 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     if (failed.length < names.length) openCreatedBill(id)
     return failed
   })
-  const renamePerson = (personId: string, name: string) => write(async () => {
-    await editor.renamePerson(personId, name)
-    if (routeId) await invalidate(routeId)
+  const renamePerson = (personId: string, name: string, revision?: string) => write(async () => {
+    try { await editor.renamePerson(personId, name, revision) } finally { if (routeId) await invalidate(routeId) }
   })
-  const deletePerson = (personId: string) => write(async () => {
-    await editor.deletePerson(personId)
-    if (routeId) await invalidate(routeId)
+  const deletePerson = (personId: string, revision?: string) => write(async () => {
+    try { await editor.deletePerson(personId, revision) } finally { if (routeId) await invalidate(routeId) }
   })
 
   async function renameBill() {
@@ -320,19 +323,23 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     setNameError('')
     try {
       await write(async () => {
-        await editor.updateSession(routeId, { title })
+        await editor.updateSession(routeId, { title, billRevision: nameRevision })
         await invalidate(routeId)
       })
       setBillName(null)
-    } catch {
-      setNameError('Could not save the bill name. Try again.')
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await invalidate(routeId)
+        setNameError('The bill changed. Compare the saved name below before retrying.')
+      } else setNameError('Could not save the bill name. Try again.')
     }
   }
 
-  const saveTotalPaid = (cents: number) => write(async () => {
+  const saveTotalPaid = (cents: number, revision?: string) => write(async () => {
     const id = await ensure()
-    await editor.updateSession(id, { totalPaidCents: cents })
-    await invalidate(id)
+    try {
+      await editor.updateSession(id, { totalPaidCents: cents, billRevision: revision })
+    } finally { await invalidate(id) }
     openCreatedBill(id)
   })
 
@@ -340,7 +347,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     mutationKey: ['portions', routeId],
     mutationFn: async (vars: { dishId: string; personId: string; shares: number }) => {
       const id = await ensure()
-      await editor.upsertPortion(vars.dishId, vars.personId, vars.shares)
+      await editor.upsertPortion(vars.dishId, vars.personId, vars.shares, session?.billRevision)
       return id
     },
     onMutate: async (vars) => {
@@ -368,8 +375,18 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   function adjust(dishId: string, personId: string, shares: number) {
     upsertPortion.mutate({ dishId, personId, shares: Math.max(0, shares) })
   }
+  const review = useMutation({
+    mutationFn: (change: { totalPaidCents?: number; confirmItems?: boolean }) =>
+      editor.updateSession(routeId!, { ...change, billRevision: session?.billRevision }),
+    onSettled: () => invalidate(routeId!),
+  })
+  const evenly = useMutation({
+    mutationKey: ['portions', routeId],
+    mutationFn: (dishId: string) => editor.splitEvenly(routeId!, session!.billRevision!, dishId, people),
+    onSettled: () => invalidate(routeId!),
+  })
   function splitEvenly(dishId: string) {
-    for (const p of people) upsertPortion.mutate({ dishId, personId: p.id, shares: 1 })
+    if (routeId && session?.billRevision) evenly.mutate(dishId)
   }
 
   function goToSettle() {
@@ -384,7 +401,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   if (isAuthError(error)) return <NotAuthorized />
 
   const assignedCount = dishes.length - unassigned.length
-  const saving = writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
+  const saving = review.isPending || writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
   const canAssign = complete.receipt && complete.people
   const actionBlocked = refreshFailed || billName !== null || receiptBusy || receiptHasDraft || totalHasDraft || saving
   const actionStatus = isLoading ? 'Loading…'
@@ -395,7 +412,8 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     : canAssign ? `${assignedCount}/${dishes.length} assigned`
     : formatCents(session?.subtotalCents ?? 0)
   const sourceBill = returnTab?.bills.find(bill => bill.id === routeId)
-  const returnedIssueResolved = !actionBlocked && !!sourceBill && canAssign && complete.total && complete.assign && sourceBill.allocationGapCents === 0
+  const provisional = session?.itemsNeedReview || session?.totalNeedsReview || session?.totalSource === 'derived'
+  const returnedIssueResolved = !provisional && !actionBlocked && !!sourceBill && canAssign && complete.total && complete.assign && sourceBill.allocationGapCents === 0
 
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-48">
@@ -410,14 +428,30 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
       {billName === null ? <div className="flex items-center justify-between gap-2">
         <h1 className="min-w-0 break-words text-base font-semibold">{session?.title || session?.restaurantName || (guest ? 'New bill' : 'The bill')}</h1>
         {!guest && !routeId && <HomeTabShortcut blocked={actionBlocked} />}
-        {guest && session && <Button size="sm" variant="ghost" disabled={saving || receiptBusy} onClick={() => { setNameError(''); setBillName(session.title ?? session.restaurantName ?? '') }}>Rename</Button>}
+        {guest && session && <Button size="sm" variant="ghost" disabled={saving || receiptBusy} onClick={() => { setNameError(''); setNameRevision(session.billRevision); setBillName(session.title ?? session.restaurantName ?? '') }}>Rename</Button>}
       </div> : <form className="space-y-2" onSubmit={event => { event.preventDefault(); void renameBill() }}>
         <label className="text-sm">Bill name<input autoFocus className="mt-1 min-h-11 w-full rounded-lg border border-border bg-surface px-3" value={billName} onChange={event => setBillName(event.target.value)} disabled={saving} maxLength={120} /></label>
         {nameError && <p role="alert" className="text-sm text-danger">{nameError}</p>}
+        {nameRevision !== session?.billRevision && <Button variant="secondary" onClick={() => { setNameRevision(session?.billRevision); setNameError('') }}>Keep my draft · Saved name is {session?.title || session?.restaurantName || 'untitled'}</Button>}
         <div className="flex gap-2"><Button variant="secondary" disabled={saving} onClick={() => setBillName(null)}>Cancel</Button><Button type="submit" disabled={saving || !billName.trim()}>Save name</Button></div>
       </form>}
 
       {guest && !routeId && <p className="text-sm text-foreground-muted">New bills are saved to this Tab. Anyone with a Tab link can see the receipt photo.</p>}
+      {session?.currencyReview && <p className="text-sm text-warning">This receipt uses another currency. Enter all items and the final charge manually in USD.</p>}
+      {session?.receiptKind === 'pdf_preview' && <Badge>PDF · first page only</Badge>}
+      {session && provisional &&
+        <section className="space-y-2 rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm">
+          <h2 className="font-semibold">Provisional split</h2>
+          {session.itemsNeedReview && <p>Check the saved items against the new photo.</p>}
+          {session.totalSource === 'derived' && <p>The total was calculated from the receipt. Check it against the final charge.</p>}
+          {session.totalNeedsReview && <p>The total was saved before the photo changed. Check the new receipt.</p>}
+          <div className="flex flex-wrap gap-2">
+            {session.itemsNeedReview && <Button variant="secondary" disabled={saving || receiptBusy || review.isPending} onClick={() => review.mutate({ confirmItems: true })}>Items checked</Button>}
+            {(session.totalNeedsReview || session.totalSource === 'derived') && session.totalPaidCents != null &&
+              <Button variant="secondary" disabled={saving || receiptBusy || review.isPending || totalHasDraft} onClick={() => review.mutate({ totalPaidCents: session.totalPaidCents! })}>Confirm {formatCents(session.totalPaidCents)}</Button>}
+          </div>
+        </section>}
+      {(evenly.isError || review.isError || upsertPortion.isError) && <p role="alert" className="text-sm text-danger">That change wasn’t saved. Review the latest bill and try again.</p>}
       <fieldset ref={fields} disabled={receiptBusy || undo.pending || billName !== null || (!!guest && isLoading)} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
@@ -427,9 +461,10 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         summary={receiptHasDraft ? 'Item pending' : dishes.length > 0 ? `${dishes.length} ${dishes.length === 1 ? 'item' : 'items'} · ${formatCents(session?.subtotalCents ?? 0)}` : undefined}
       >
         <ReceiptSection
+          billRevision={session?.billRevision}
           hasReceipt={session?.hasReceipt ?? false}
           loading={isLoading}
-          receiptUrl={routeId && session?.hasReceipt ? editor.receiptUrl(routeId) : null}
+          receiptUrl={routeId && session?.hasReceipt ? editor.receiptUrl(routeId, session.receiptVersion) : null}
           subtotalCents={session?.subtotalCents ?? 0}
           dishes={dishes}
           hasPortions={portions.some((p) => p.shares > 0)}
@@ -463,7 +498,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         complete={complete.people}
         summary={people.length > 0 ? `${people.length} ${people.length === 1 ? 'person' : 'people'}` : undefined}
       >
-        <PeopleSection people={people} portions={portions} onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
+        <PeopleSection billRevision={session?.billRevision} people={people} portions={portions} onAddMany={addPeopleMany} onRename={renamePerson} onDelete={deletePerson} />
       </Section>
 
       <Section
@@ -476,6 +511,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         }
       >
         <TotalPaidSection
+          billRevision={session?.billRevision}
           subtotalCents={session?.subtotalCents ?? 0}
           totalPaidCents={session?.totalPaidCents ?? null}
           onSave={saveTotalPaid}
