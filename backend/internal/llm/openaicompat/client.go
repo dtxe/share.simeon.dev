@@ -39,6 +39,7 @@ Where a pre-tax subtotal is printed, verify that the sum of each item's priceCen
 quantity equals subtotalCents. If they don't match, re-read the item lines and the subtotal line and
 correct whichever was misread — the most common error is recording the line total (unit price times
 quantity) as priceCents instead of the per-item unit price.
+Call only one function per turn. If you use the calculator, wait for its result before calling extract_receipt.
 You may use the interim_calculation calculator to verify the subtotal before returning the extraction.
 When calling it, use exactly {"item":[{"p":1200,"n":2}]}: item is always an array, even for one item;
 p is the integer per-item price in cents (it may be negative for a printed refund), and n is an unquoted numeric quantity. It returns subtotalCents.
@@ -395,12 +396,9 @@ func (c *Client) doExtract(ctx context.Context, messages []chatMessage, schema m
 			thinkingBudgetTokens = MinThinkingBudgetTokens
 			continue
 		}
-		if len(result.Message.ToolCalls) != 1 {
-			return fail(fmt.Errorf("openaicompat: expected exactly one tool call, got %d", len(result.Message.ToolCalls)))
-		}
-		call := result.Message.ToolCalls[0]
-		if call.ID == "" {
-			return fail(fmt.Errorf("openaicompat: tool call is missing its ID"))
+		call, err := selectToolCall(result.Message.ToolCalls, finalOnly)
+		if err != nil {
+			return fail(err)
 		}
 		if call.Function.Name == extractFunctionName {
 			return call.ID, json.RawMessage(call.Function.Arguments), usage, attempts, nil
@@ -421,6 +419,30 @@ func (c *Client) doExtract(ctx context.Context, messages []chatMessage, schema m
 		finalOnly = true
 	}
 	return fail(fmt.Errorf("openaicompat: extraction call budget exhausted"))
+}
+
+// Some routers return the optional calculator alongside the final receipt.
+// Treat that as a direct extraction: the calculator result could not have
+// informed this receipt, so neither execute it nor replay it in feedback.
+func selectToolCall(calls []responseToolCall, finalOnly bool) (responseToolCall, error) {
+	for _, call := range calls {
+		if call.ID == "" {
+			return responseToolCall{}, fmt.Errorf("openaicompat: tool call is missing its ID")
+		}
+	}
+	if len(calls) == 1 {
+		return calls[0], nil
+	}
+	if !finalOnly && len(calls) == 2 && calls[0].ID != calls[1].ID {
+		final, calc := calls[0], calls[1]
+		if final.Function.Name == interimCalculationFunctionName {
+			final, calc = calc, final
+		}
+		if final.Function.Name == extractFunctionName && calc.Function.Name == interimCalculationFunctionName {
+			return final, nil
+		}
+	}
+	return responseToolCall{}, fmt.Errorf("openaicompat: expected one unambiguous tool call, got %d calls", len(calls))
 }
 
 // Partial reasoning is not valid preserved thinking for every provider. Replay

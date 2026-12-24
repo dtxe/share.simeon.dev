@@ -102,6 +102,49 @@ func TestExtractReceiptParsesResponse(t *testing.T) {
 	}
 }
 
+func TestExtractReceiptParallelToolCalls(t *testing.T) {
+	calc := responseToolCall{ID: "calc", Function: toolCallFunction{Name: interimCalculationFunctionName, Arguments: `{"item":[{"n":1,"p":200}]}`}}
+	final := responseToolCall{ID: "final", Function: toolCallFunction{Name: extractFunctionName, Arguments: `{"items":[{"name":"TEA","priceCents":200,"quantity":1}],"totalPaidCents":200}`}}
+	other := responseToolCall{ID: "other", Function: final.Function}
+	for _, tt := range []struct {
+		name  string
+		calls []responseToolCall
+		ok    bool
+	}{
+		{"calculator first", []responseToolCall{calc, final}, true},
+		{"receipt first", []responseToolCall{final, calc}, true},
+		{"two receipts", []responseToolCall{final, other}, false},
+		{"extra call", []responseToolCall{calc, final, other}, false},
+		{"unknown tool", []responseToolCall{final, {ID: "other", Function: toolCallFunction{Name: "unknown"}}}, false},
+		{"missing ID", []responseToolCall{{Function: calc.Function}, final}, false},
+		{"duplicate ID", []responseToolCall{{ID: final.ID, Function: calc.Function}, final}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := json.Marshal(chatResponse{
+				Choices: []responseChoice{{Message: responseMessage{ToolCalls: tt.calls}, FinishReason: "tool_calls"}},
+				Usage:   responseUsage{PromptTokens: 7, CompletionTokens: 3},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count++
+				_, _ = w.Write(raw)
+			}))
+			defer srv.Close()
+			got, err := New(srv.URL, "key", "model").ExtractReceiptAttempt(context.Background(), []byte("image"), "image/jpeg")
+			if count != 1 || (err == nil) != tt.ok {
+				t.Fatalf("requests=%d err=%v", count, err)
+			}
+			if tt.ok && (got.ToolCallID != final.ID || got.Receipt.TotalPaidCents != 200 || string(got.RawArguments) != final.Function.Arguments ||
+				len(got.Attempts) != 1 || string(got.RawResponse) != string(raw) || got.Usage.PromptTokens != 7 || got.Usage.CompletionTokens != 3) {
+				t.Fatalf("incorrect extraction or telemetry: %+v", got)
+			}
+		})
+	}
+}
+
 func TestExtractReceiptPreservesExactUpstreamResponse(t *testing.T) {
 	raw := `{"choices":[{"message":{"tool_calls":[{"id":"call_raw","function":{"name":"extract_receipt","arguments":"{\"items\":[]}"}}]},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3}}
 `
