@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Layers, Pencil } from 'lucide-react'
 import { useParams, useLocation } from 'wouter'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useActiveOwner } from '../hooks/useActiveOwner'
 import { AppHeader } from '../components/AppHeader'
 import { NotAuthorized } from '../components/NotAuthorized'
@@ -19,6 +19,13 @@ const EMPTY_PEOPLE: Person[] = []
 const EMPTY_DISHES: Dish[] = []
 const EMPTY_PORTIONS: Portion[] = []
 
+function refreshSplit(qc: QueryClient, id: string) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ['session', id] }),
+    qc.invalidateQueries({ queryKey: ['breakdown', id] }),
+  ])
+}
+
 export default function SettleScreen() {
   const { id } = useParams<{ id: string }>()
   return id ? <Settlement key={id} id={id} /> : null
@@ -29,8 +36,8 @@ function Settlement({ id }: { id: string }) {
   const qc = useQueryClient()
   const active = useActiveOwner()
 
-  const { data, error } = useQuery({ queryKey: ['session', id], queryFn: () => api.getSession(id), refetchOnWindowFocus: true })
-  const { data: breakdown, error: breakdownError, isFetching: calculating } = useQuery({ queryKey: ['breakdown', id], queryFn: () => api.getBreakdown(id), refetchOnWindowFocus: true })
+  const { data, error, isFetching: loadingSession } = useQuery({ queryKey: ['session', id], queryFn: () => api.getSession(id), refetchOnWindowFocus: true })
+  const { data: breakdown, error: breakdownError, isFetching: loadingBreakdown } = useQuery({ queryKey: ['breakdown', id], queryFn: () => api.getBreakdown(id), refetchOnWindowFocus: true })
 
   const [shareOpen, setShareOpen] = useState(false)
   const [shareUrl, setShareUrl] = useState<string | null>(null)
@@ -56,7 +63,7 @@ function Settlement({ id }: { id: string }) {
     onSuccess: (res) => {
       setShareUrl(res.shareUrl)
       setRotateConfirm(false)
-      qc.invalidateQueries({ queryKey: ['session', id] })
+      void refreshSplit(qc, id)
       setShareError(null)
     },
     onError: (err) => setShareError(err.message),
@@ -69,8 +76,7 @@ function Settlement({ id }: { id: string }) {
       setShareOpen(false)
       setRotateConfirm(false)
       setShareError(null)
-      qc.invalidateQueries({ queryKey: ['session', id] })
-      qc.invalidateQueries({ queryKey: ['breakdown', id] })
+      void refreshSplit(qc, id)
     },
     onError: (err) => setShareError(err.message),
   })
@@ -93,23 +99,50 @@ function Settlement({ id }: { id: string }) {
   const title = useBillText(session, 'title', suggestion)
   const notes = useBillText(session, 'notes')
   const refreshFailed = !!(error || breakdownError)
+  const calculating = loadingSession || loadingBreakdown
+  const mismatch = !!session && !!breakdown && (!session.billRevision || session.billRevision !== breakdown.session.billRevision)
+  const showAmounts = !calculating && !mismatch && !refreshFailed
+
+  // An edit can land between the two reads. Retry the pair once, leaving
+  // both text drafts mounted even if concurrent changes continue.
+  const retried = useRef(false)
+  useEffect(() => {
+    if (calculating || refreshFailed) return
+    if (!mismatch) {
+      retried.current = false
+    } else if (!retried.current) {
+      retried.current = true
+      void refreshSplit(qc, id)
+    }
+  }, [calculating, refreshFailed, mismatch, qc, id])
 
   async function saveFields() {
     return await title.save() && active() && await notes.save() && active()
   }
 
   async function createShareLink() {
-    if (creatingShareLinkRef.current || !readiness.canShare || calculating) return
+    if (creatingShareLinkRef.current || !showAmounts || !readiness.canShare) return
     creatingShareLinkRef.current = true
     setCreatingShareLink(true)
     setShareError(null)
     try {
       if (!await saveFields()) return
+      // A blur save can refresh the queries while this click is waiting.
+      // Recheck the cache, since the click handler captured the old amounts.
+      const bill = qc.getQueryState<Awaited<ReturnType<typeof api.getSession>>>(['session', id])
+      const split = qc.getQueryState<Awaited<ReturnType<typeof api.getBreakdown>>>(['breakdown', id])
+      if (bill?.status !== 'success' || split?.status !== 'success' ||
+        bill.fetchStatus !== 'idle' || split.fetchStatus !== 'idle' ||
+        !bill.data?.session.billRevision || bill.data.session.billRevision !== split.data?.session.billRevision ||
+        bill.data.people !== data?.people || bill.data.dishes !== data?.dishes || bill.data.portions !== data?.portions ||
+        split.data.result !== breakdown?.result || split.data.session.totalPaidCents !== breakdown.session.totalPaidCents) {
+        setShareError('The bill changed. Review the updated amounts before sharing.')
+        return
+      }
       await createShare.mutateAsync()
     } catch (err) {
       setShareError(err instanceof Error ? err.message : 'Could not prepare the share link. Try again.')
-      qc.invalidateQueries({ queryKey: ['session', id] })
-      qc.invalidateQueries({ queryKey: ['breakdown', id] })
+      void refreshSplit(qc, id)
     } finally {
       creatingShareLinkRef.current = false
       setCreatingShareLink(false)
@@ -121,7 +154,7 @@ function Settlement({ id }: { id: string }) {
     <AppHeader />
     <p role="status">{error || breakdownError ? 'Could not load this split.' : 'Calculating split…'}</p>
     <Button variant="secondary" onClick={() => navigate(`/bill/${id}`)}>Edit split</Button>
-    {(error || breakdownError) && <Button onClick={() => { qc.invalidateQueries({ queryKey: ['session', id] }); qc.invalidateQueries({ queryKey: ['breakdown', id] }) }}>Try again</Button>}
+    {(error || breakdownError) && <Button onClick={() => void refreshSplit(qc, id)}>Try again</Button>}
   </div>
 
   const people = data?.people ?? EMPTY_PEOPLE
@@ -140,13 +173,17 @@ function Settlement({ id }: { id: string }) {
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
       <AppHeader />
 
-      <IncompleteSplit readiness={readiness} />
+      {showAmounts && <IncompleteSplit readiness={readiness} />}
+      {!calculating && !refreshFailed && mismatch && <div role="status" className="rounded-lg bg-warning-soft p-3 text-sm text-warning">
+        This bill changed while the split was loading.
+        <Button variant="ghost" onClick={() => void refreshSplit(qc, id)}>Refresh split</Button>
+      </div>}
 
       {refreshFailed && <div role="alert" className="rounded-lg bg-warning-soft p-3 text-sm text-warning">
         Could not refresh this bill. Your draft is still here.
-        <Button variant="ghost" onClick={() => { qc.invalidateQueries({ queryKey: ['session', id] }); qc.invalidateQueries({ queryKey: ['breakdown', id] }) }}>Retry</Button>
+        <Button variant="ghost" onClick={() => void refreshSplit(qc, id)}>Retry</Button>
       </div>}
-      {(session.itemsNeedReview || session.totalNeedsReview || session.totalSource === 'derived') &&
+      {showAmounts && (session.itemsNeedReview || session.totalNeedsReview || session.totalSource === 'derived') &&
         <div role="status" className="rounded-lg bg-warning-soft p-3 text-sm text-warning">
           <p className="font-medium">These amounts are provisional.</p>
           {session.itemsNeedReview && <p>Check the items against the receipt in Edit split.</p>}
@@ -164,7 +201,7 @@ function Settlement({ id }: { id: string }) {
         <FieldReview field={title} />
       </div>
 
-      <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface p-4 font-receipt text-sm">
+      {showAmounts && <div className="flex flex-col gap-1 rounded-xl border border-border bg-surface p-4 font-receipt text-sm">
         <div className="flex justify-between">
           <span className="text-foreground-muted">Subtotal</span>
           <span>{formatCents(subtotalCents)}</span>
@@ -179,9 +216,9 @@ function Settlement({ id }: { id: string }) {
           <span>Total paid</span>
           <span>{totalPaidCents != null ? formatCents(totalPaidCents) : '—'}</span>
         </div>
-      </div>
+      </div>}
 
-      <AllocationExplanation />
+      {showAmounts && <AllocationExplanation />}
 
       <Button variant="secondary" disabled={title.saving || notes.saving || creatingShareLink || deleteBill.isPending}
         onClick={async () => {
@@ -202,16 +239,16 @@ function Settlement({ id }: { id: string }) {
         <FieldReview field={notes} />
       </div>
 
-      <div className="flex flex-col gap-2">
+      {showAmounts && <div className="flex flex-col gap-2">
         {people.map((p, i) => {
           const owed = result?.people.find((r) => r.personId === p.id)?.owedCents ?? 0
           return <PersonBreakdownCard key={p.id} person={p} owedCents={owed} dishes={dishes} portions={portions} adjustmentCents={adjustment} defaultOpen={i === 0} />
         })}
-      </div>
+      </div>}
 
       {session?.hasReceipt && id && (
         <div className="flex justify-center">
-          <ReceiptImage src={api.receiptUrl(id)} size={128} />
+          <ReceiptImage src={api.receiptUrl(id, session.billRevision)} size={128} />
         </div>
       )}
 
@@ -220,7 +257,7 @@ function Settlement({ id }: { id: string }) {
 
       {shareLinkExists && !readiness.canShare && <Button variant="destructive" disabled={revokeShare.isPending} onClick={confirmRevoke}>Revoke existing share link</Button>}
       {calculating && <p role="status" className="text-xs text-foreground-muted">Updating amounts…</p>}
-      {readiness.canShare && !shareLinkExists && (
+      {showAmounts && readiness.canShare && !shareLinkExists && (
         <p className="text-xs text-foreground-muted">Anyone with the link can view names, amounts, items, notes and any receipt photo.</p>
       )}
 
@@ -230,13 +267,13 @@ function Settlement({ id }: { id: string }) {
         <Button variant="secondary" onClick={async () => { if (await saveFields()) navigate(`/bill/${id}`) }}>
           Edit split
         </Button>
-        <Button disabled={creatingShareLink || calculating || refreshFailed || !readiness.canShare} onClick={() => void createShareLink()}>
+        <Button disabled={creatingShareLink || !showAmounts || !readiness.canShare} onClick={() => void createShareLink()}>
           {creatingShareLink ? 'Preparing share link…' : shareLinkExists ? 'Share link' : 'Create share link'}
         </Button>
         </div>
       </div>
 
-      <ShareLinkDrawer open={shareOpen} onOpenChange={(open) => {
+      <ShareLinkDrawer open={shareOpen && showAmounts && readiness.canShare} onOpenChange={(open) => {
         setShareOpen(open)
         if (!open) setRotateConfirm(false)
       }} shareUrl={shareUrl}
@@ -298,17 +335,14 @@ function useBillText(session: SessionSummary | undefined, field: 'title' | 'note
       setSaving(true)
       try {
         await api.updateSession(id, { [field]: text, billRevision: revision })
-        await qc.invalidateQueries({ queryKey: ['session', id] })
+        await refreshSplit(qc, id)
         if (active()) discard()
         return true
       } catch {
         if (!active()) return false
         setDraft({ value, revision })
         setFailed(true)
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: ['session', id] }),
-          qc.invalidateQueries({ queryKey: ['breakdown', id] }),
-        ])
+        await refreshSplit(qc, id)
         return false
       } finally {
         pending.current = null

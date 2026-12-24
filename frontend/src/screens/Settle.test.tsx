@@ -10,7 +10,7 @@ import SettleScreen from './Settle'
 vi.mock('../components/AppHeader', () => ({ AppHeader: () => null }))
 
 const detail: SessionDetail = {
-  session: { id: 'test', title: 'Example', restaurantName: null, billDate: null, subtotalCents: 3600,
+  session: { id: 'test', billRevision: '1', title: 'Example', restaurantName: null, billDate: null, subtotalCents: 3600,
     totalPaidCents: 4400, notes: null, hasReceipt: false, shareLinkExists: false,
     shareLinkAvailable: false, shareUrl: null, createdAt: '2026-11-09', updatedAt: '2026-11-09' },
   people: [{ id: 'alex', sessionId: 'test', name: 'Alex', sortOrder: 0 }],
@@ -124,3 +124,54 @@ it.each([{ itemsNeedReview: true }, { totalNeedsReview: true }, { totalSource: '
     expect(await screen.findByText('These amounts are provisional.')).toBeTruthy()
   },
 )
+
+it('hides stale amounts, retries both reads once and offers recovery when revisions still differ', async () => {
+  const user = userEvent.setup()
+  const current = { ...detail.session, billRevision: '2', totalPaidCents: 5100 }
+  const get = vi.spyOn(api, 'getSession').mockResolvedValue({ ...detail, session: current })
+  const breakdown = vi.spyOn(api, 'getBreakdown').mockResolvedValue({ session: detail.session, result: {
+    subtotalCents: 3600, people: [{ personId: 'alex', owedCents: 4400 }], unassignedDishIds: [],
+  } })
+  const create = vi.spyOn(api, 'createShare')
+  mount()
+  await waitFor(() => expect(breakdown).toHaveBeenCalledTimes(2))
+  const retry = await screen.findByRole('button', { name: 'Refresh split' })
+  expect(screen.queryByText('Total paid')).toBeNull()
+  expect(screen.queryByText('Alex')).toBeNull()
+  const share = screen.getByRole('button', { name: 'Create share link' })
+  expect(share).toHaveProperty('disabled', true)
+  await user.click(share)
+  expect(create).not.toHaveBeenCalled()
+  expect(get).toHaveBeenCalledTimes(2)
+  breakdown.mockResolvedValue({ session: current, result: {
+    subtotalCents: 3600, people: [{ personId: 'alex', owedCents: 5100 }], unassignedDishIds: [],
+  } })
+  await user.click(retry)
+  await waitFor(() => expect(share).toHaveProperty('disabled', false))
+  expect(screen.getAllByText('$51.00').length).toBeGreaterThan(0)
+  expect(screen.queryByText('$44.00')).toBeNull()
+  expect(get).toHaveBeenCalledTimes(3)
+  expect(breakdown).toHaveBeenCalledTimes(3)
+})
+
+it('refreshes both reads after a field save and blocks a pending share when the split changes', async () => {
+  const { user, get, update } = liveBill(detail.session)
+  const create = vi.spyOn(api, 'createShare')
+  const notes = await screen.findByLabelText('Notes')
+  await user.type(notes, 'Draft')
+  const latest = { ...detail.session, notes: 'Draft', totalPaidCents: 3800, billRevision: '3' }
+  get.mockResolvedValue({ ...detail, session: latest })
+  const breakdown = vi.mocked(api.getBreakdown).mockResolvedValue({ session: latest, result: {
+    subtotalCents: 3600, people: [{ personId: 'alex', owedCents: 3800 }], unassignedDishIds: [],
+  } })
+  let finish!: () => void
+  update.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+  await user.click(screen.getByRole('button', { name: 'Create share link' }))
+  expect(update).toHaveBeenCalledTimes(1)
+  await act(async () => { finish() })
+  expect(await screen.findByText('The bill changed. Review the updated amounts before sharing.')).toBeTruthy()
+  expect(create).not.toHaveBeenCalled()
+  expect(screen.getAllByText('$38.00').length).toBeGreaterThan(0)
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(breakdown).toHaveBeenCalledTimes(2)
+})
