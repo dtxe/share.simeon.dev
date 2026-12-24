@@ -6,10 +6,9 @@ import { Badge } from '../components/ui/Badge'
 
 const dollars = (cents: number | null) => cents == null ? '' : (cents / 100).toFixed(2)
 
-export function TotalPaidSection({ subtotalCents, totalPaidCents, fromReceipt, onSave, onDirtyChange }: {
+export function TotalPaidSection({ subtotalCents, totalPaidCents, onSave, onDirtyChange }: {
   subtotalCents: number
   totalPaidCents: number | null
-  fromReceipt: boolean
   onSave: (cents: number) => Promise<void>
   onDirtyChange?: (dirty: boolean) => void
 }) {
@@ -115,7 +114,6 @@ export function TotalPaidSection({ subtotalCents, totalPaidCents, fromReceipt, o
     {parsed != null && <div className="flex flex-wrap items-center gap-2 text-sm text-foreground-muted">
       <span className="font-receipt">{delta >= 0 ? '+' : ''}{formatCents(delta)} compared with subtotal {formatCents(subtotalCents)}</span><Badge>{pct.toFixed(1)}%</Badge>
     </div>}
-    {fromReceipt && <p className="text-xs text-foreground-muted">Check against the total on your receipt.</p>}
     {parsed == null && !dirty && <Button variant="ghost" className="self-start" onClick={() => {
       baseline.current = latestServer.current
       showValue(dollars(subtotalCents))

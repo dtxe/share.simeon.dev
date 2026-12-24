@@ -38,12 +38,11 @@ export default function HistoryScreen() {
       <Button disabled={create.isPending} variant={view === 'bills' ? 'primary' : 'secondary'} aria-current={view === 'bills' ? 'page' : undefined} onClick={() => setView('bills')}>Bills</Button>
       <Button disabled={create.isPending} variant={view === 'tabs' ? 'primary' : 'secondary'} aria-current={view === 'tabs' ? 'page' : undefined} onClick={() => setView('tabs')}>Tabs</Button>
     </nav>
-    <h1 className="text-lg font-semibold">{step === 'name' && view === 'bills' ? 'Name your Tab' : `Your ${view}`}</h1>
+    <h1 className="text-lg font-semibold">{view === 'tabs' ? 'Your Tabs' : step === 'name' ? 'Name your Tab' : step === 'select' ? 'Bills for your Tab' : 'Your bills'}</h1>
     {view === 'tabs' ? <>
-      <p className="text-sm text-foreground-muted">A Tab combines two or more bills.</p>
       {tabs.isLoading && <p>Loading Tabs…</p>}
       {tabs.isError && <div role="alert">Could not load Tabs. <Button variant="secondary" onClick={() => void tabs.refetch()}>Retry</Button></div>}
-      {tabs.data?.length === 0 && <p>No Tabs yet.</p>}
+      {tabs.data?.length === 0 && <p className="text-sm text-foreground-muted">A Tab combines two or more bills.</p>}
       {tabs.data?.map(tab => <button className="min-h-11 rounded-lg border border-border bg-surface p-4 text-left" key={tab.id} onClick={() => navigate(`/tab/${tab.id}`)}><span className="block">{tab.title}</span><Badge>{tab.billCount} {tab.billCount === 1 ? 'bill' : 'bills'}</Badge></button>)}
       <Button variant="secondary" onClick={() => setView('bills')}>View bills</Button>
     </> : <>
@@ -53,9 +52,7 @@ export default function HistoryScreen() {
         <Button disabled={create.isPending || !title.trim()} onClick={() => create.mutate()}>{create.isPending ? 'Creating…' : 'Create Tab'}</Button>
         <Button disabled={create.isPending} variant="secondary" onClick={() => setStep('select')}>Back to bills</Button>
       </> : <>
-        {step === 'browse' && !!bills.data?.length && <p className="text-sm text-foreground-muted">A Tab combines two or more bills.</p>}
-        {step === 'browse' && (bills.data?.length ?? 0) >= 2 && <Button onClick={() => { setSelected([]); setStep('select') }}>New Tab</Button>}
-        {step === 'select' && <p>Choose the bills to combine in your Tab.</p>}
+        {step === 'browse' && (bills.data?.length ?? 0) >= 2 && <Button onClick={() => { setSelected([]); setStep('select') }}>Combine bills into a Tab</Button>}
         {bills.isLoading && <p>Loading bills…</p>}
         {bills.isError && <div role="alert">Could not load bills. <Button variant="secondary" onClick={() => void bills.refetch()}>Retry</Button></div>}
         {bills.data?.length === 0 && <div className="flex flex-col items-center gap-3 py-12 text-center"><p className="text-sm text-foreground-muted">No bills yet.</p><Button onClick={() => navigate('/')}>Start a bill</Button></div>}

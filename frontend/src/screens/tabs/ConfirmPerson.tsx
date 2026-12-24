@@ -20,7 +20,6 @@ export function PendingPerson({ person, tab, onConfirm }: { person: BillPerson; 
       <PersonMoney amount={knownPersonAmount(person.owedCents, bill ? [bill] : [])} />
     </div>
     <Badge tone="attention">Person not confirmed</Badge>
-    <p className="text-sm text-foreground-muted">This entry is shown separately. Confirm whether it belongs to someone already in this Tab or a different person.</p>
     <Button variant="secondary" onClick={onConfirm}><UserRoundCheck size={16} aria-hidden="true" />Confirm {person.name}</Button>
   </article>
 }
@@ -94,7 +93,7 @@ export function ConfirmPerson({ tab, personId, onClose, onConfirmed }: {
       <Drawer.Overlay className="fixed inset-0 z-40 bg-overlay" />
       <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[90dvh] max-w-md flex-col rounded-t-2xl bg-surface p-5">
         <Drawer.Title className="text-lg font-semibold">Confirm {person?.name ?? 'person'}</Drawer.Title>
-        <Drawer.Description className="mt-2 text-sm text-foreground-muted">Who is {person?.name} from {bill?.title ?? 'this bill'}? Choose an existing person or a different person.</Drawer.Description>
+        <Drawer.Description className="mt-2 text-sm text-foreground-muted">Who is {person?.name} from {bill?.title ?? 'this bill'}?</Drawer.Description>
         <fieldset disabled={busy} className="my-4 space-y-2 overflow-y-auto">
           <legend className="sr-only">Who this bill entry belongs to</legend>
           {snapshot.people.map(target => <label key={target.id} className="flex min-h-14 cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
@@ -105,7 +104,7 @@ export function ConfirmPerson({ tab, personId, onClose, onConfirmed }: {
             <input type="radio" name="confirm-person" value="separate" checked={choice === 'separate'} onChange={() => setChoice('separate')} />
             <span>A different person</span>
           </label>
-          {choice === 'separate' && <label className="block pt-2 text-sm">Name in this Tab<input className={field} value={name} onChange={event => setName(Array.from(event.target.value).slice(0, 50).join(''))} /><span className="mt-1 block text-xs text-foreground-muted">Use a distinct name if people would otherwise be hard to tell apart.</span></label>}
+          {choice === 'separate' && <label className="block pt-2 text-sm">Name in this Tab<input className={field} value={name} onChange={event => setName(Array.from(event.target.value).slice(0, 50).join(''))} /></label>}
         </fieldset>
         {resolve.isError && <div role="alert" className="mb-3 space-y-2 text-sm text-warning">
           <p>{resolve.error instanceof ApiError && resolve.error.status === 409 ? 'The Tab changed while you were choosing. Your choice is still here. Refresh it, then confirm again.' : 'Could not confirm this person. Your choice is still here; try again.'}</p>

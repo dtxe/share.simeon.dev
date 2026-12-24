@@ -59,7 +59,6 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
     <AppHeader />
     <Button disabled={save.isPending} variant="ghost" className="self-start" onClick={() => { if ((!dirty && combining === null) || window.confirm('Discard unsaved person changes?')) navigate(`/tab/${id}`) }}>← Tab</Button>
     <h1 className="text-lg font-semibold">Check people</h1>
-    <p className="text-sm text-foreground-muted">People with the same name may be different people. Check the bill appearances before confirming.</p>
     {rosterState === 'warn' && <div role="status" className="text-warning">This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster. Return to the Tab and check the current people before trying again.</div>}
     {!hasPeople && <p className={card}>There are no people to check. Add people to a bill, then return here.</p>}
     {groups.map((group, index) => {
@@ -68,7 +67,6 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
       return <section key={key} className={`${card} space-y-3`}>
         <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{group.name}</h2>{group.origin === 'suggested' && group.personIds.length > 1 && <Badge>Suggested</Badge>}{group.origin === 'separate' && <Badge>New person</Badge>}{renaming !== key && <Button disabled={save.isPending} variant="ghost" onClick={() => setRenaming(key)}>Rename</Button>}</div>
         {renaming === key && <label className="block text-sm">Name on this Tab<input autoFocus disabled={save.isPending} className={field} value={group.name} onChange={event => { const name = Array.from(event.target.value).slice(0, 50).join(''); setGroups(groups.map((item, i) => i === index ? { ...item, name } : item)); change() }} /></label>}
-        {group.origin === 'separate' && <p className="text-sm text-foreground-muted">Give this person a different name so people can tell them apart.</p>}
         {group.personIds.map(personId => {
           const person = snapshot.billPeople.find(item => item.id === personId)
           if (!person) return null
@@ -96,6 +94,6 @@ function PeopleEditor({ id, initialTab }: { id: string; initialTab: TabDetail })
       </section>
     })}
     {save.isError && <div role="alert" className="text-warning">{save.error instanceof ApiError && save.error.status === 409 ? 'This Tab or its bill people changed elsewhere. Your edits are still here, but cannot be saved against the old roster.' : errorText(save.error)}</div>}
-    {hasPeople && <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">{pendingQuestions.length > 0 && <p className="text-sm">Choose whether the suggested people are the same or different before saving.</p>}{combining !== null && <p className="text-sm">Finish or cancel the combination above before saving.</p>}<Button className="w-full" disabled={save.isPending || combining !== null || rosterState === 'warn' || pendingQuestions.length > 0 || groups.some(group => group.personIds.length > 0 && !group.name.trim())} onClick={() => dirty ? save.mutate() : navigate(`/tab/${id}`)}>{save.isPending ? 'Saving…' : !dirty ? 'Back to Tab' : snapshot.billPeople.some(person => !person.tabPersonId) ? 'Confirm people' : 'Save changes'}</Button></div>}
+    {hasPeople && <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">{pendingQuestions.length > 0 && <p className="text-sm">{pendingQuestions.length} {pendingQuestions.length === 1 ? 'match' : 'matches'} to check</p>}{combining !== null && <p className="text-sm">Finish or cancel the combination above before saving.</p>}<Button className="w-full" disabled={save.isPending || combining !== null || rosterState === 'warn' || pendingQuestions.length > 0 || groups.some(group => group.personIds.length > 0 && !group.name.trim())} onClick={() => dirty ? save.mutate() : navigate(`/tab/${id}`)}>{save.isPending ? 'Saving…' : !dirty ? 'Back to Tab' : snapshot.billPeople.some(person => !person.tabPersonId) ? 'Confirm people' : 'Save changes'}</Button></div>}
   </main>
 }

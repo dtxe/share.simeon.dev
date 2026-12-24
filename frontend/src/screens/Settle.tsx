@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { Pencil } from 'lucide-react'
 import { useParams, useLocation } from 'wouter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useActiveOwner } from '../hooks/useActiveOwner'
@@ -109,7 +110,7 @@ export default function SettleScreen() {
   if (isAuthError(error) || isAuthError(breakdownError)) return <NotAuthorized />
   if (error || breakdownError || !data || !breakdown) return <div className="mx-auto flex max-w-md flex-col gap-4 p-4">
     <AppHeader />
-    <p role="status">{error || breakdownError ? 'Could not load this split. Try again or return to editing.' : 'Calculating split…'}</p>
+    <p role="status">{error || breakdownError ? 'Could not load this split.' : 'Calculating split…'}</p>
     <Button variant="secondary" onClick={() => navigate(`/bill/${id}`)}>Edit split</Button>
     {(error || breakdownError) && <Button onClick={() => { qc.invalidateQueries({ queryKey: ['session', id] }); qc.invalidateQueries({ queryKey: ['breakdown', id] }) }}>Try again</Button>}
   </div>
@@ -136,10 +137,6 @@ export default function SettleScreen() {
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
       <AppHeader />
-
-      <button type="button" onClick={() => navigate(`/bill/${id}`)} className="self-start text-sm text-foreground-muted">
-        ← Edit split
-      </button>
 
       <IncompleteSplit readiness={readiness} />
 
@@ -183,7 +180,10 @@ export default function SettleScreen() {
       {deleteBill.isError && <p role="alert">Could not delete this bill: {deleteBill.error.message}</p>}
 
       {shareLinkExists && !readiness.canShare && <Button variant="destructive" disabled={revokeShare.isPending} onClick={confirmRevoke}>Revoke existing share link</Button>}
-      <p className="text-xs text-foreground-muted">{calculating ? 'Updating amounts…' : !readiness.canShare ? 'Sharing is unavailable until this split is complete.' : 'Anyone with a share link can view names, amounts, item details, notes and any receipt photo.'}</p>
+      {calculating && <p role="status" className="text-xs text-foreground-muted">Updating amounts…</p>}
+      {readiness.canShare && !shareLinkExists && (
+        <p className="text-xs text-foreground-muted">Anyone with the link can view names, amounts, items, notes and any receipt photo.</p>
+      )}
 
       <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
         {shareError && <p role="alert" className="text-sm text-danger">{shareError}</p>}
@@ -298,7 +298,7 @@ const NotesField = forwardRef<NotesFieldHandle, { notes: string | null; onSave: 
         }}
         onBlur={() => void save().catch(() => {})}
         rows={3}
-        placeholder="Payment details, context, or anything else to share"
+        placeholder="Optional"
         className="mt-2 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm leading-6 outline-none placeholder:text-foreground-subtle focus:border-primary"
       />
       <div className="mt-2 flex justify-between gap-3 text-xs text-foreground-muted">
@@ -338,13 +338,15 @@ function TitleField({
 
   return (
     <div className="text-center">
-      <label htmlFor="bill-title" className="mb-1 block text-xs text-foreground-muted">Bill name · tap to edit</label>
+      <label htmlFor="bill-title" className="mb-1 inline-flex cursor-text items-center gap-1 text-xs text-foreground-muted">
+        Bill name <Pencil size={12} aria-hidden="true" />
+      </label>
       <input
         id="bill-title"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onBlur={commit}
-        className="w-full border-none bg-transparent text-center text-2xl font-semibold focus:outline-none"
+        className="w-full border-none bg-transparent text-center text-2xl font-semibold focus:outline-primary"
       />
     </div>
   )

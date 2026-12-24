@@ -24,7 +24,6 @@ export default function SharedView() {
     return (
       <div className="mx-auto flex min-h-full max-w-md flex-col items-center justify-center gap-3 p-8 text-center">
         <p className="text-sm text-foreground-muted">This link isn't valid.</p>
-        <p className="text-sm text-foreground-muted">Split your own receipt by uploading it to Share.</p>
         <a href="/" className="text-sm font-medium text-primary underline">
           Split your own receipt
         </a>
@@ -43,7 +42,7 @@ export default function SharedView() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 p-5">
-      <IncompleteSplit readiness={readiness} publicView />
+      <IncompleteSplit readiness={readiness} />
       <header className="pt-4 text-center">
         <h1 className="text-2xl font-semibold">{data.title ?? data.restaurantName ?? 'Bill split'}</h1>
         {data.billDate && <p className="text-sm text-foreground-muted">{formatDate(data.billDate, true)}</p>}
@@ -66,7 +65,7 @@ export default function SharedView() {
         </div>
       </div>
 
-      <AllocationExplanation publicView />
+      <AllocationExplanation />
 
       {data.notes && (
         <section className="rounded-xl border border-border bg-surface p-4">

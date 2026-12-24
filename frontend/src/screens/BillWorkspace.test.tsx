@@ -38,13 +38,24 @@ function mountNew() {
   return Object.assign(userEvent.setup(), { location })
 }
 
+it('starts with item entry and holds assignment until there are items and people', () => {
+  mountNew()
+  expect(screen.getByRole('button', { name: 'Receipt & items' }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.queryByRole('button', { name: /Divvy up/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Review split' })).toHaveProperty('disabled', true)
+  expect(screen.queryByText(/does not make payments/)).toBeNull()
+})
+
 it('opens assignment when an existing complete bill hydrates', async () => {
   mount(detail)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Divvy up' }).getAttribute('aria-expanded')).toBe('true'))
+  expect(screen.getByRole('button', { name: 'Review split' })).toHaveProperty('disabled', false)
+  expect(screen.getByRole('status').textContent).toBe('1/1 assigned')
   expect(screen.getByRole('button', { name: /Receipt & items/ }).getAttribute('aria-expanded')).toBe('false')
 })
 it('opens the first incomplete section rather than treating hydration as user completion', async () => {
   mount({ ...detail, session: { ...detail.session, totalPaidCents: null } })
+  expect(await screen.findByRole('button', { name: 'Preview incomplete' })).toHaveProperty('disabled', false)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Total paid' }).getAttribute('aria-expanded')).toBe('true'))
   expect(screen.getByRole('button', { name: /Receipt & items/ }).getAttribute('aria-expanded')).toBe('false')
 })
@@ -58,6 +69,7 @@ it('transfers an unsaved item and focus when adding people creates the first ses
   await user.type(screen.getByLabelText('Item name'), 'Dumplings')
   await user.type(screen.getByLabelText('Price ($)'), '6.00')
   await user.click(screen.getByRole('button', { name: 'Receipt & items' }))
+  expect(screen.getByRole('button', { name: /Receipt & items.*Item pending/ })).toBeTruthy()
   await user.click(screen.getByRole('button', { name: "Who's in" }))
   await user.type(screen.getByPlaceholderText('One name per line'), 'Alex')
   await user.click(screen.getByRole('button', { name: 'Add everyone' }))

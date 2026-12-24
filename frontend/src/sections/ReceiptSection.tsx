@@ -155,7 +155,6 @@ export function ReceiptSection({
       )}
 
       {error && <p className="text-sm text-danger">{error}</p>}
-      {hasDraft && <p className="text-xs text-foreground-muted">Add or discard the pending item before scanning a receipt.</p>}
 
       <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
         {stage === 'parsing' && dishes.length === 0 && (
@@ -306,7 +305,6 @@ function AddDishRow({ onAdd, onDraftChange, initialDraft, onDraftUpdate, disable
       </div>
       <Button type="submit" disabled={disabled || submitting || !hasDraft}>{submitting ? 'Adding…' : 'Add item'}</Button>
       {hasDraft && <Button variant="secondary" disabled={disabled || submitting} onClick={() => { updateDraft(EMPTY_ITEM_DRAFT); setError(null); nameRef.current?.focus() }}>Discard pending item</Button>}
-      {hasDraft && <p className="text-xs text-foreground-muted">Not added to the subtotal until you press Add item or Enter.</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </form>
   )
