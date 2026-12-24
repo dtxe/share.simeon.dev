@@ -32,12 +32,13 @@ function mount(tab = original) {
 }
 
 it('adds only new bills without opening metadata fields or overwriting concurrent additions', async () => {
-  const { user, get, update } = mount()
+  const { user, get, update } = mount({ ...original, editUrl: '/edit/example' })
   await user.click(await button('Add bills'))
   expect(await screen.findByText(/Add bills to Weekend/)).toBe(document.activeElement)
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.queryByRole('checkbox', { name: /Coffee/ })).toBeNull()
   expect(screen.getByText(/receipt photos/)).toBeTruthy()
+  expect(screen.getByText(/change the original bills/)).toBeTruthy()
   await user.click(await screen.findByRole('checkbox', { name: /Lunch/ }))
   update.mockRejectedValueOnce(new ApiError(409, 'Tab changed'))
   get.mockResolvedValue({ ...original, revision: 'r2', bills: [...original.bills, { ...original.bills[0], ...dinner }] })

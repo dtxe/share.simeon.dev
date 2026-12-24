@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"share/backend/internal/auth"
+	"share/backend/internal/store"
 )
 
 func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +48,22 @@ func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
 		tabError(w, err)
 		return
 	}
+	if key := chi.URLParam(r, "key"); key != "" {
+		var path string
+		err = tx.QueryRow(ctx, `SELECT b.receipt_image_path FROM tabs t
+			JOIN tab_bills tb ON tb.tab_id=t.id
+			JOIN bill_sessions b ON b.id=tb.bill_id AND b.owner_user_id=t.owner_user_id
+			WHERE t.id=$1 AND `+tabReceiptKey+`=$2`, id, key).Scan(&path)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		if err != nil {
+			tabError(w, err)
+			return
+		}
+		s.serveReceipt(w, ctx, &store.BillSession{ReceiptImagePath: &path})
+		return
+	}
 	d, err := tabSnapshot(ctx, tx, id, "", "")
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -60,7 +77,7 @@ func (s *Server) handleTabPublic(w http.ResponseWriter, r *http.Request) {
 	for i, b := range d.Bills {
 		k := fmt.Sprintf("b%d", i+1)
 		keys[b.ID] = k
-		bills = append(bills, map[string]any{"key": k, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing})
+		bills = append(bills, map[string]any{"key": k, "receiptKey": b.ReceiptKey, "title": b.Title, "billDate": b.Date, "subtotalCents": b.Subtotal, "totalPaidCents": b.Total, "allocatedCents": b.Allocated, "allocationGapCents": b.Gap, "unassignedDishCount": b.Unassigned, "missingTotal": b.Missing})
 	}
 	people := []map[string]any{}
 	for _, p := range d.People {

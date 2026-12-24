@@ -53,7 +53,7 @@ export function AddBills({ tab, onClose }: Props) {
     {bills.isLoading && <p role="status">Loading bills…</p>}
     {bills.isError && <div role="alert">Could not load bills. <Button variant="secondary" onClick={() => void bills.refetch()}>Retry</Button></div>}
     {full ? <p>This Tab already has the maximum of {TAB_BILL_LIMIT} bills.</p> : available.length ? <>
-      {tab.shareLinkExists && <p className="text-sm">Anyone with the Tab link can see the new totals and receipt photos.</p>}
+      <BillAccessNote tab={tab} />
       <BillPicker bills={available} selected={additions} onChange={setSelected} existingCount={existing.length}
         busy={add.isPending} onCancel={() => onClose(0)} onContinue={() => add.mutate(additions)}
         error={add.isError ? add.error instanceof ApiError && add.error.status === 409
@@ -64,4 +64,12 @@ export function AddBills({ tab, onClose }: Props) {
     </>}
     {(full || !available.length) && <Button variant="secondary" onClick={() => onClose(0)}>Back to Tab</Button>}
   </main>
+}
+
+export function BillAccessNote({ tab }: { tab: TabDetail }) {
+  if (!tab.shareLinkExists && !tab.editUrl) return null
+  return <p className="text-sm">
+    {tab.shareLinkExists && 'Viewers can see totals and receipt photos for added bills. '}
+    {tab.editUrl && 'Guests with the edit link can change the original bills you add.'}
+  </p>
 }

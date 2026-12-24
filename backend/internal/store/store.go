@@ -129,8 +129,7 @@ func (s *Store) GetSession(ctx context.Context, id, ownerUserID string) (*BillSe
 		SELECT id::text, title, notes, restaurant_name, bill_date, subtotal_cents,
 		       total_paid_cents, receipt_image_path, receipt_image_compressed, extract_count, created_at, updated_at, share_token, view_token_hash IS NOT NULL
 		FROM bill_sessions
-		WHERE id = $1 AND owner_user_id = $2
-	`, id, ownerUserID).Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
+		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx)).Scan(&b.ID, &b.Title, &b.Notes, &b.RestaurantName, &b.BillDate, &b.SubtotalCents,
 		&b.TotalPaidCents, &b.ReceiptImagePath, &b.ReceiptImageCompressed, &b.ExtractCount, &b.CreatedAt, &b.UpdatedAt, &b.ShareToken, &b.ShareLinkExists)
 	if err != nil {
 		return nil, noRows(err)
@@ -174,14 +173,13 @@ func (s *Store) UpdateSession(ctx context.Context, id, ownerUserID string, patch
 	}
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE bill_sessions
-		SET title = COALESCE($3, title),
-		    notes = CASE WHEN $4::text IS NULL THEN notes WHEN $4::text = '' THEN NULL ELSE $4::text END,
-		    restaurant_name = COALESCE($5, restaurant_name),
-		    bill_date = COALESCE($6, bill_date),
-		    total_paid_cents = COALESCE($7, total_paid_cents),
+		SET title = COALESCE($4, title),
+		    notes = CASE WHEN $5::text IS NULL THEN notes WHEN $5::text = '' THEN NULL ELSE $5::text END,
+		    restaurant_name = COALESCE($6, restaurant_name),
+		    bill_date = COALESCE($7, bill_date),
+		    total_paid_cents = COALESCE($8, total_paid_cents),
 		    updated_at = now()
-		WHERE id = $1 AND owner_user_id = $2
-	`, id, ownerUserID, patch.Title, patch.Notes, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
+		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx), patch.Title, patch.Notes, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents)
 	if err != nil {
 		return err
 	}
@@ -201,7 +199,7 @@ func (s *Store) SetReceiptImagePath(ctx context.Context, id, ownerUserID, path s
 	}
 	defer tx.Rollback(ctx)
 	var old *string
-	err = tx.QueryRow(ctx, `SELECT receipt_image_path FROM bill_sessions WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`, id, ownerUserID).Scan(&old)
+	err = tx.QueryRow(ctx, `SELECT receipt_image_path FROM bill_sessions WHERE id = $1 AND `+billAccess+` FOR UPDATE`, id, ownerUserID, GuestToken(ctx)).Scan(&old)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -210,11 +208,10 @@ func (s *Store) SetReceiptImagePath(ctx context.Context, id, ownerUserID, path s
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE bill_sessions
-		SET receipt_image_path = $3,
+		SET receipt_image_path = $4,
 		    receipt_image_compressed = false,
 		    updated_at = now()
-		WHERE id = $1 AND owner_user_id = $2
-	`, id, ownerUserID, path)
+		WHERE id = $1 AND `+billAccess, id, ownerUserID, GuestToken(ctx), path)
 	if err != nil {
 		return err
 	}
@@ -264,8 +261,8 @@ func (s *Store) IncrementExtractCount(ctx context.Context, id, ownerUserID strin
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE bill_sessions
 		SET extract_count = extract_count + 1, updated_at = now()
-		WHERE id = $1 AND owner_user_id = $2 AND extract_count < $3
-	`, id, ownerUserID, max)
+		WHERE id = $1 AND `+billAccess+` AND extract_count < $4
+	`, id, ownerUserID, GuestToken(ctx), max)
 	if err != nil {
 		return false, err
 	}
@@ -274,19 +271,17 @@ func (s *Store) IncrementExtractCount(ctx context.Context, id, ownerUserID strin
 
 // AddPerson appends a person to a bill the caller owns.
 func (s *Store) AddPerson(ctx context.Context, sessionID, ownerUserID, name string) (*Person, error) {
-	if _, err := s.GetSession(ctx, sessionID, ownerUserID); err != nil {
-		return nil, err
-	}
 	var p Person
 	p.SessionID = sessionID
 	p.Name = name
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO people (session_id, name, sort_order)
-		VALUES ($1, $2, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM people WHERE session_id = $1))
+		SELECT id, $4, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM people WHERE session_id = $1)
+		FROM bill_sessions WHERE id = $1 AND `+billAccess+`
 		RETURNING id::text, sort_order
-	`, sessionID, name).Scan(&p.ID, &p.SortOrder)
+	`, sessionID, ownerUserID, GuestToken(ctx), name).Scan(&p.ID, &p.SortOrder)
 	if err != nil {
-		return nil, err
+		return nil, noRows(err)
 	}
 	return &p, nil
 }
@@ -298,8 +293,7 @@ func (s *Store) DeletePerson(ctx context.Context, personID, ownerUserID string) 
 		USING bill_sessions
 		WHERE people.session_id = bill_sessions.id
 		  AND people.id = $1
-		  AND bill_sessions.owner_user_id = $2
-	`, personID, ownerUserID)
+		  AND `+billAccess, personID, ownerUserID, GuestToken(ctx))
 	if err != nil {
 		return err
 	}
@@ -311,12 +305,11 @@ func (s *Store) DeletePerson(ctx context.Context, personID, ownerUserID string) 
 
 func (s *Store) RenamePerson(ctx context.Context, personID, ownerUserID, name string) error {
 	tag, err := s.Pool.Exec(ctx, `
-		UPDATE people SET name = $3
+		UPDATE people SET name = $4
 		FROM bill_sessions
 		WHERE people.session_id = bill_sessions.id
 		  AND people.id = $1
-		  AND bill_sessions.owner_user_id = $2
-	`, personID, ownerUserID, name)
+		  AND `+billAccess, personID, ownerUserID, GuestToken(ctx), name)
 	if err != nil {
 		return err
 	}
@@ -485,9 +478,6 @@ func (s *Store) listDishesUnchecked(ctx context.Context, sessionID string) ([]Di
 // any existing dish or its portions — unlike ReplaceDishes, which is
 // reserved for the extraction bulk-replace path.
 func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d NewDish) (*Dish, error) {
-	if _, err := s.GetSession(ctx, sessionID, ownerUserID); err != nil {
-		return nil, err
-	}
 	source := d.Source
 	if source == "" {
 		source = "manual"
@@ -500,11 +490,12 @@ func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d Ne
 	dish.Source = source
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO dishes (session_id, name, unit_price_cents, quantity, sort_order, source)
-		VALUES ($1, $2, $3, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM dishes WHERE session_id = $1), $4)
+		SELECT id, $4, $5, 1, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM dishes WHERE session_id = $1), $6
+		FROM bill_sessions WHERE id = $1 AND `+billAccess+`
 		RETURNING id::text, sort_order
-	`, sessionID, d.Name, d.UnitPriceCents, source).Scan(&dish.ID, &dish.SortOrder)
+	`, sessionID, ownerUserID, GuestToken(ctx), d.Name, d.UnitPriceCents, source).Scan(&dish.ID, &dish.SortOrder)
 	if err != nil {
-		return nil, err
+		return nil, noRows(err)
 	}
 	if err := s.recalculateSubtotalForDish(ctx, dish.ID); err != nil {
 		return nil, err
@@ -519,13 +510,13 @@ func (s *Store) AddDish(ctx context.Context, sessionID, ownerUserID string, d Ne
 func (s *Store) UpsertPortion(ctx context.Context, dishID, personID, ownerUserID string, shares float64) error {
 	tag, err := s.Pool.Exec(ctx, `
 		INSERT INTO portions (dish_id, person_id, shares)
-		SELECT $1, $2, $4
+		SELECT $1, $4, $5
 		FROM dishes
 		JOIN bill_sessions ON bill_sessions.id = dishes.session_id
-		JOIN people ON people.id = $2 AND people.session_id = dishes.session_id
-		WHERE dishes.id = $1 AND bill_sessions.owner_user_id = $3
-		ON CONFLICT (dish_id, person_id) DO UPDATE SET shares = $4, updated_at = now()
-	`, dishID, personID, ownerUserID, shares)
+		JOIN people ON people.id = $4 AND people.session_id = dishes.session_id
+		WHERE dishes.id = $1 AND `+billAccess+`
+		ON CONFLICT (dish_id, person_id) DO UPDATE SET shares = $5, updated_at = now()
+	`, dishID, ownerUserID, GuestToken(ctx), personID, shares)
 	if err != nil {
 		return err
 	}
@@ -538,12 +529,11 @@ func (s *Store) UpsertPortion(ctx context.Context, dishID, personID, ownerUserID
 func (s *Store) UpdateDish(ctx context.Context, dishID, ownerUserID string, name *string, unitPriceCents *int64) error {
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE dishes SET
-		  name = COALESCE($3, name),
-		  unit_price_cents = COALESCE($4, unit_price_cents)
+		  name = COALESCE($4, name),
+		  unit_price_cents = COALESCE($5, unit_price_cents)
 		FROM bill_sessions
 		WHERE dishes.session_id = bill_sessions.id
-		  AND dishes.id = $1 AND bill_sessions.owner_user_id = $2
-	`, dishID, ownerUserID, name, unitPriceCents)
+		  AND dishes.id = $1 AND `+billAccess, dishID, ownerUserID, GuestToken(ctx), name, unitPriceCents)
 	if err != nil {
 		return err
 	}
@@ -555,11 +545,18 @@ func (s *Store) UpdateDish(ctx context.Context, dishID, ownerUserID string, name
 
 func (s *Store) DeleteDish(ctx context.Context, dishID, ownerUserID string) error {
 	tag, err := s.Pool.Exec(ctx, `
-		DELETE FROM dishes
-		USING bill_sessions
-		WHERE dishes.session_id = bill_sessions.id
-		  AND dishes.id = $1 AND bill_sessions.owner_user_id = $2
-	`, dishID, ownerUserID)
+		WITH removed AS (
+			DELETE FROM dishes
+			USING bill_sessions
+			WHERE dishes.session_id = bill_sessions.id
+			  AND dishes.id = $1 AND `+billAccess+`
+			RETURNING dishes.session_id
+		)
+		UPDATE bill_sessions SET subtotal_cents = (
+			SELECT COALESCE(SUM(ROUND(unit_price_cents * quantity)), 0)
+			FROM dishes WHERE session_id = bill_sessions.id AND id <> $1
+		), updated_at = now()
+		WHERE id IN (SELECT session_id FROM removed)`, dishID, ownerUserID, GuestToken(ctx))
 	if err != nil {
 		return err
 	}

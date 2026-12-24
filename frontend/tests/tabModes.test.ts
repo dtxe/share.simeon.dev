@@ -149,3 +149,18 @@ test('stale saves require review, preserve the draft and prune only unavailable 
   assert.equal(h.submitted().revision, 'r2')
   assert.equal(h.submitted().billIds.length, 0)
 })
+
+test('sharing defaults to view only and explicitly switches to an independent edit link', () => {
+  const h = harness()
+  h.button(h.render(), 'Share Tab')!.props.onClick()
+  const drawer = () => elements(h.render()).find(node => node.type === 'ShareLinkDrawer')!.props
+  assert.equal(drawer().editing, false)
+  assert.match(drawer().disclosure, /receipt photos/)
+  drawer().accessOptions.props.onChange('edit')
+  assert.equal(drawer().editing, true)
+  assert.match(drawer().disclosure, /original bills/)
+  assert.equal(h.shareCalls(), 0)
+  drawer().onOpenChange(false)
+  h.button(h.render(), 'Share Tab')!.props.onClick()
+  assert.equal(drawer().editing, false)
+})

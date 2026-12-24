@@ -20,7 +20,7 @@ export function PublicTab({ token }: { token: string }) {
   if (unavailable) return <main className="mx-auto max-w-md space-y-3 p-6"><h1 className="font-semibold">This link is no longer available</h1><p className="text-sm text-foreground-muted">Ask the person who sent it for a current link.</p></main>
   if (!query.data) return <main className="p-6">{query.isError ? <><p role="alert">Could not load this Tab. Please try again.</p><Button variant="secondary" onClick={() => void query.refetch()}>Retry</Button></> : 'Loading Tab…'}</main>
   const tab = query.data
-  const billsOpen = billsExpanded ?? tab.bills.some(bill => billIssues(bill).length > 0)
+  const billsOpen = billsExpanded ?? tab.bills.some(bill => bill.receiptKey || billIssues(bill).length > 0)
   return <main className="mx-auto flex max-w-md flex-col gap-4 px-4 py-6">
     <div><h1 className="break-words text-lg font-semibold">{tab.title}</h1><div className="mt-2 flex flex-wrap gap-2"><Badge>{plural(tab.bills.length, 'bill')}</Badge></div></div>
     {tab.notes && <section className={card} aria-label="Note from the sender"><h2 className="mb-2 text-sm font-semibold">Note from the sender</h2><p className="whitespace-pre-wrap text-sm">{tab.notes}</p></section>}
@@ -44,7 +44,7 @@ export function PublicTab({ token }: { token: string }) {
         </TabPersonCard>
       })}
       <Section title="Bills" summary={<Badge>{plural(tab.bills.length, 'bill')}</Badge>} open={billsOpen} onToggle={() => setBillsExpanded(!billsOpen)}>
-        <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.key} bill={bill} owner={false} />)}</div>
+        <div className="space-y-2">{tab.bills.map(bill => <BillStatus key={bill.key} bill={bill} owner={false} receiptUrl={bill.receiptKey ? api.publicTabReceiptUrl(token, bill.receiptKey) : undefined} />)}</div>
       </Section>
       <TabCalculationDetails totals={tab.totals} />
     </>}

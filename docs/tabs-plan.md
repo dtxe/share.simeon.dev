@@ -18,7 +18,9 @@ Match people is a non-drag-only form: bill people are grouped under canonical Ta
 
 The receipt-style Tab summary shows bill count, known total paid, allocated amount, pending mapping amount and any allocation gap. People expand into per-bill contribution lines, using the backend's rounded values, not frontend dish calculations. Source bill links are owner-only. Offer title/notes editing, membership editing, people editing and sharing. Public notes are explicitly labelled. Every shared Tab page says that amounts and membership update when the owner edits the Tab or its bills.
 
-Public pages expose only Tab title/notes, per-person names/totals, per-bill labels/contributions, and completeness warnings. No source bill notes, links, internal source IDs, individual bill tokens, receipts or dishes. Public access does not provision identity. Sharing does not silently grant access to the underlying bills.
+Read-only pages show Tab title and notes, per-person names and totals, per-bill labels and contributions, completeness warnings and receipt photos. Source bill notes, links, internal IDs, individual bill tokens and dish records stay private. Public access does not provision identity.
+
+Owners can also enable an independent guest edit link. See `docs/design_decisions.md` for permissions and the effect of edits on shared source bills.
 
 Add owner-confirmed bill deletion so indefinite retention does not leave users unable to remove bills/receipts. Delete is clearly distinct from removing membership in a Tab. Receipt deletion is queued transactionally; deleting a Tab does not delete bills.
 
@@ -52,13 +54,14 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 - `POST /tabs/:id/share` -> existing share response shape `{viewToken, shareUrl, shareLinkExists, shareLinkAvailable}` with `/t/:token` URL; idempotent get-or-create.
 - `POST /tabs/:id/share/rotate` -> same shape with new token, invalidates previous token.
 - `DELETE /tabs/:id/share` -> 204, revokes public access without generating a replacement token.
+- `POST /tabs/:id/edit-link` returns `{editUrl}` for the current or newly created guest link. POST to its `/rotate` suffix to replace it. DELETE the edit link to revoke it.
 - `DELETE /sessions/:id` -> 204; deletes owned bill and queues receipt deletion in the same transaction. Membership/maps cascade; remaining Tabs stay saved and show their current member set. Empty saved Tabs are deliberately supported (rather than blocking removal of the last bill), with a clear Add bills action; this is a simplification over Opus's alternative minimum-one rule.
 
 ### Owner DTOs
 
 `TabListItem = {id, title, billCount, createdAt, updatedAt}`.
 
-`TabDetail = {id, title, notes: string|null, revision: string, createdAt, updatedAt, shareLinkExists: boolean, shareUrl: string|null, bills: TabBill[], people: TabPerson[], billPeople: TabBillPerson[], suggestedPeople: {name: string, personIds: string[]}[], totals: TabTotals}`.
+`TabDetail = {id, title, notes: string|null, revision: string, createdAt, updatedAt, shareLinkExists: boolean, shareUrl: string|null, editUrl?: string, bills: TabBill[], people: TabPerson[], billPeople: TabBillPerson[], suggestedPeople: {name: string, personIds: string[]}[], totals: TabTotals}`.
 
 `suggestedPeople` is a backend-generated initial grouping of pending source people only. Match exact normalized names (trim, NFC, collapse internal whitespace, case-insensitive), only when unambiguous and never two people from the same bill. Do not suggest fuzzy matches. Existing confirmed mappings always win. Suggestions are never persisted until the user saves.
 
@@ -74,11 +77,17 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 
 Titles: trimmed 1..100 Unicode characters. Canonical names: trimmed 1..50 Unicode characters. Notes: trimmed, max 500 Unicode characters, blank clears. Reject invalid UUIDs/bodies and bounded payloads without 500s. Reject amount sums outside safe frontend integer range.
 
-### Public route
+### Guest editor routes
+
+Under `/api/tab-edit/:token`, GET reads the Tab, PATCH updates its title and note, and PUT to `/people` saves mappings. These writes use the same revision checks as owner edits. POST to `/sessions` appends a new bill and returns `{id}`. The bill editor routes under this prefix require current membership in the linked Tab. Unsafe methods require the standard CSRF checks.
+
+### Public routes
 
 `GET /api/tab-view/:token` -> `PublicTabView = {title, notes, bills: PublicTabBill[], people: PublicTabPerson[], totals: TabTotals}`. No identity middleware; invalid-token throttling mirrors bill shares; no-store caching on private/live share responses.
 
-`PublicTabBill = {key: string, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
+`GET /api/tab-view/:token/receipts/:receiptKey` serves the current JPEG for that link. Removal, photo replacement and link rotation invalidate old photo URLs.
+
+`PublicTabBill = {key: string, receiptKey: string|null, title: string, billDate: string|null, subtotalCents: number, totalPaidCents: number|null, allocatedCents: number, allocationGapCents: number, unassignedDishCount: number, missingTotal: boolean}`.
 
 `PublicTabPerson = {key: string, name: string, owedCents: number, pending: boolean, contributions: {billKey: string, owedCents: number}[]}`.
 
@@ -89,7 +98,7 @@ Keys are response-local/tab-local opaque references, not source UUIDs. Tokens us
 ### Frontend routes/cache
 
 - `/history` Bills/Tabs navigation; `?view=tabs` may select Tabs.
-- `/tab/:id`, `/tab/:id/people`, public `/t/:token`.
+- `/tab/:id`, `/tab/:id/people`, public `/t/:token`, guest editor `/edit/:token`.
 - New Tab can be created from History selection (title entry there or a small creation form); navigate to people matching before presenting final totals.
 - Put owner Tab list/detail queries under `['tabs', ...]`. Invalidate that prefix after all source bill mutations. Cancel/remove owner-scoped caches and reset local selection/editing state on login/logout/account merge; do not retain another owner's cached data. Public queries are separate and refetch on focus/periodically with a modest interval.
 

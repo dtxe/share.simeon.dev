@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Drawer } from 'vaul'
 import { Check, ChevronDown, Copy, Link2, Link2Off, Share2, X } from 'lucide-react'
 import { Button } from './ui/Button'
@@ -6,7 +6,7 @@ import { Button } from './ui/Button'
 export function ShareLinkDrawer({
   open, onOpenChange, shareUrl, shareLinkExists, shareLinkAvailable,
   rotateConfirm, onRotateConfirmChange, onRotate, rotating, revoking = false,
-  title = 'Share this split', disclosure, onRevoke, onCreate, error,
+  title = 'Share this split', accessOptions, editing = false, disclosure, onRevoke, onCreate, error,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -19,6 +19,8 @@ export function ShareLinkDrawer({
   rotating: boolean
   revoking?: boolean
   title?: string
+  accessOptions?: ReactNode
+  editing?: boolean
   disclosure?: string
   onRevoke?: () => void
   onCreate?: () => void
@@ -34,7 +36,7 @@ export function ShareLinkDrawer({
     setFeedback('')
     setRevokeConfirm(false)
     onRotateConfirmChange(false)
-  }, [open, onRotateConfirmChange])
+  }, [open, editing, shareUrl, onRotateConfirmChange])
 
   async function copy() {
     if (!shareUrl) return
@@ -47,7 +49,7 @@ export function ShareLinkDrawer({
   async function send() {
     if (!shareUrl) return
     try {
-      await navigator.share({ url: shareUrl, title, text: 'Here are the bill shares.' })
+      await navigator.share({ url: shareUrl, title, text: editing ? 'Use this link to edit the Tab and add receipts.' : 'Here are the bill shares.' })
       setFeedback('Share sheet completed.')
     } catch (cause) {
       setFeedback(cause instanceof Error && cause.name === 'AbortError' ? 'Sharing cancelled.' : 'Could not open sharing. Use Copy link instead.')
@@ -62,18 +64,19 @@ export function ShareLinkDrawer({
           <Drawer.Title className="text-lg font-semibold">{title}</Drawer.Title>
           <Button variant="ghost" disabled={busy} aria-label="Close sharing" onClick={() => onOpenChange(false)}><X size={18} aria-hidden="true" /></Button>
         </div>
+        {accessOptions && <fieldset className="mb-3" disabled={busy}>{accessOptions}</fieldset>}
         <Drawer.Description className="mb-4 text-sm text-foreground-muted">{disclosure ?? "Anyone with this link can view everyone's names, amounts, item breakdowns, notes and any receipt photo. They cannot edit the bill."}</Drawer.Description>
         {error && <p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
         {feedback && <p role="status" className="mb-3 text-sm">{feedback}</p>}
         {shareUrl && shareLinkAvailable ? <div className="space-y-3">
           <Button className="w-full" disabled={busy} onClick={() => void copy()}>{copied ? <Check size={17} aria-hidden="true" /> : <Copy size={17} aria-hidden="true" />}{copied ? 'Copied' : 'Copy link'}</Button>
           {typeof navigator.share === 'function' && <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void send()}><Share2 size={17} aria-hidden="true" />Send…</Button>}
-          <label className="block text-xs text-foreground-muted">Share link<input aria-label="Share link" readOnly value={shareUrl} onFocus={event => event.target.select()} className="mt-1 min-h-11 w-full rounded-lg border border-border bg-background px-3 font-receipt text-xs text-foreground" /></label>
+          <label className="block text-xs text-foreground-muted">{editing ? 'Guest edit link' : 'Share link'}<input aria-label={editing ? 'Guest edit link' : 'Share link'} readOnly value={shareUrl} onFocus={event => event.target.select()} className="mt-1 min-h-11 w-full rounded-lg border border-border bg-background px-3 font-receipt text-xs text-foreground" /></label>
         </div> : <div className="space-y-3 text-sm">
           <p>{rotating ? 'Retrieving link…' : shareLinkExists ? 'A link exists, but it cannot be retrieved here.' : 'No link has been created yet.'}</p>
-          {onCreate && <Button className="w-full" disabled={busy} onClick={onCreate}><Link2 size={17} aria-hidden="true" />{rotating ? 'Preparing link…' : shareLinkExists ? 'Retrieve existing link' : 'Create link'}</Button>}
+          {onCreate && <Button className="w-full" disabled={busy} onClick={onCreate}><Link2 size={17} aria-hidden="true" />{rotating ? 'Preparing link…' : shareLinkExists ? 'Retrieve existing link' : editing ? 'Create edit link' : 'Create link'}</Button>}
         </div>}
-        {shareLinkExists && <details className="group mt-4 border-t border-border pt-2">
+        {shareLinkExists && <details key={String(editing)} className="group mt-4 border-t border-border pt-2">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm text-foreground-muted [&::-webkit-details-marker]:hidden">Manage link access<ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
           <div className="space-y-3 pt-2">
             {rotateConfirm ? <div className="space-y-3 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm">

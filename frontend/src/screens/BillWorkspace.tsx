@@ -13,7 +13,7 @@ import { PeopleSection } from '../sections/PeopleSection'
 import { TotalPaidSection } from '../sections/TotalPaidSection'
 import { AssignSection } from '../sections/AssignSection'
 import { useEnsureSession } from '../hooks/useEnsureSession'
-import { ApiError, api, isAuthError, type Person, type Dish, type Portion, type SessionDetail } from '../lib/api'
+import { ApiError, api, guestApi, isAuthError, type GuestTabDetail, type Person, type Dish, type Portion, type SessionDetail } from '../lib/api'
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
 import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
@@ -58,17 +58,20 @@ function HomeTabShortcut({ blocked }: { blocked: boolean }) {
   return <Button variant="ghost" onClick={() => navigate('/history?newTab=home')}><Plus aria-hidden="true" size={16} />New Tab</Button>
 }
 
-export default function BillWorkspace() {
+export default function BillWorkspace({ guest }: { guest?: { token: string; tab: GuestTabDetail } }) {
+  const editor = guest ? guestApi(guest.token) : api
   const { id: routeId } = useParams<{ id?: string }>()
   const [, navigate] = useLocation()
   const qc = useQueryClient()
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const context = readTabContext(useSearch())
-  const { data: contextTab, isFetching: refreshingTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !!context.tabId && !!routeId })
-  const returnTab = contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null
-  const ensure = useEnsureSession(routeId)
+  const { data: contextTab, isFetching: refreshingTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !guest && !!context.tabId && !!routeId })
+  const returnTab = guest?.tab ?? (contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null)
+  const ensure = useEnsureSession(routeId, editor.createSession)
   const [writeCount, setWriteCount] = useState(0)
+  const [billName, setBillName] = useState<string | null>(null)
+  const [nameError, setNameError] = useState('')
   const [totalHasDraft, setTotalHasDraft] = useState(false)
   const pendingPortions = useIsMutating({ mutationKey: ['portions', routeId] })
   async function write<T>(operation: () => Promise<T>): Promise<T> {
@@ -93,8 +96,9 @@ export default function BillWorkspace() {
 
   const { data, error, isLoading, isFetching } = useQuery({
     queryKey: ['session', routeId],
-    queryFn: () => api.getSession(routeId!),
+    queryFn: () => editor.getSession(routeId!),
     enabled: !!routeId,
+    refetchOnWindowFocus: !!guest,
   })
 
   const session = data?.session
@@ -220,17 +224,18 @@ export default function BillWorkspace() {
       id = await ensure()
       setReceiptFlow(id, { stage: 'uploading', error: null, retryable: false })
 
-      await api.uploadReceipt(id, uploadable)
+      await editor.uploadReceipt(id, uploadable)
       phase = 'extract'
       setReceiptFlow(id, { stage: 'parsing', error: null, retryable: false })
       invalidate(id)
-      const result = await api.extract(id)
+      const result = await editor.extract(id)
       invalidate(id)
       setReceiptFlow(id, { stage: 'done', error: result.items.length === 0 ? 'No items detected — add them below.' : null, retryable: false })
     } catch (err) {
       console.error('[receipt] upload failed', { phase, inputType: file.type, inputSize: file.size, error: err })
       setReceiptFlow(id ?? currentKey, { stage: 'failed', error: phase === 'upload' ? uploadErrorMessage(err) : extractErrorMessage(err), retryable: phase === 'extract' ? !isExtractRefused(err) : true })
     } finally {
+      if (guest && id && phase === 'upload') void invalidate(id)
       if (id) openCreatedBill(id)
     }
   }
@@ -238,17 +243,17 @@ export default function BillWorkspace() {
   const addDish = (dish: { name: string; unitPriceCents: number }) => write(async () => {
     if (receiptBusy) throw new Error('Wait for the receipt scan to finish before adding items.')
     const id = await ensure()
-    await api.addDish(id, dish)
+    await editor.addDish(id, dish)
     recordDraft(EMPTY_ITEM_DRAFT)
     await invalidate(id)
     openCreatedBill(id, true)
   })
   const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
-    await api.updateDish(dishId, patch)
+    await editor.updateDish(dishId, patch)
     if (routeId) await invalidate(routeId)
   })
   const deleteDish = (dishId: string) => write(async () => {
-    await api.deleteDish(dishId)
+    await editor.deleteDish(dishId)
     if (routeId) await invalidate(routeId)
   })
 
@@ -257,7 +262,7 @@ export default function BillWorkspace() {
     const failed: string[] = []
     for (const name of names) {
       try {
-        await api.addPerson(id, name)
+        await editor.addPerson(id, name)
       } catch {
         failed.push(name)
       }
@@ -267,17 +272,32 @@ export default function BillWorkspace() {
     return failed
   })
   const renamePerson = (personId: string, name: string) => write(async () => {
-    await api.renamePerson(personId, name)
+    await editor.renamePerson(personId, name)
     if (routeId) await invalidate(routeId)
   })
   const deletePerson = (personId: string) => write(async () => {
-    await api.deletePerson(personId)
+    await editor.deletePerson(personId)
     if (routeId) await invalidate(routeId)
   })
 
+  async function renameBill() {
+    const title = billName?.trim()
+    if (!routeId || !title) return
+    setNameError('')
+    try {
+      await write(async () => {
+        await editor.updateSession(routeId, { title })
+        await invalidate(routeId)
+      })
+      setBillName(null)
+    } catch {
+      setNameError('Could not save the bill name. Try again.')
+    }
+  }
+
   const saveTotalPaid = (cents: number) => write(async () => {
     const id = await ensure()
-    await api.updateSession(id, { totalPaidCents: cents })
+    await editor.updateSession(id, { totalPaidCents: cents })
     await invalidate(id)
     openCreatedBill(id)
   })
@@ -286,7 +306,7 @@ export default function BillWorkspace() {
     mutationKey: ['portions', routeId],
     mutationFn: async (vars: { dishId: string; personId: string; shares: number }) => {
       const id = await ensure()
-      await api.upsertPortion(vars.dishId, vars.personId, vars.shares)
+      await editor.upsertPortion(vars.dishId, vars.personId, vars.shares)
       return id
     },
     onMutate: async (vars) => {
@@ -323,14 +343,19 @@ export default function BillWorkspace() {
     navigate(`/bill/${routeId}/settle`)
   }
 
+  if (guest && error) return <main className="mx-auto max-w-md space-y-4 p-6">
+    <p role="alert">{error instanceof ApiError && error.status === 404 ? 'This bill is no longer available through this link.' : 'Could not load this bill.'}</p>
+    <Button onClick={() => navigate('/')}>Back to Tab</Button>
+  </main>
   if (isAuthError(error)) return <NotAuthorized />
 
   const assignedCount = dishes.length - unassigned.length
   const saving = writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
   const canAssign = complete.receipt && complete.people
-  const actionBlocked = receiptBusy || receiptHasDraft || totalHasDraft || saving
+  const actionBlocked = billName !== null || receiptBusy || receiptHasDraft || totalHasDraft || saving
   const actionStatus = isLoading ? 'Loading…'
     : saving && !returnTab && !receiptBusy ? 'Saving changes…'
+    : billName !== null ? 'Editing name'
     : receiptHasDraft ? 'Item pending'
     : totalHasDraft ? 'Unsaved total'
     : canAssign ? `${assignedCount}/${dishes.length} assigned`
@@ -340,20 +365,26 @@ export default function BillWorkspace() {
 
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
-      <AppHeader />
+      {!guest && <AppHeader />}
 
       {returnTab && (
-        <section className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
-          <span>Tab</span><strong>{returnTab.title}</strong>
+        <section className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/25 bg-primary-soft p-3 text-sm" aria-label="Tab task context">
+          <span>{guest ? 'Guest editor' : 'Tab'}</span><strong>{returnTab.title}</strong>
           {returnedIssueResolved && <Badge tone="positive">Bill ready</Badge>}
         </section>
       )}
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="min-w-0 break-words text-base font-semibold">{session?.title ?? session?.restaurantName ?? 'The bill'}</h1>
-        {!routeId && <HomeTabShortcut blocked={actionBlocked} />}
-      </div>
+      {billName === null ? <div className="flex items-center justify-between gap-2">
+        <h1 className="min-w-0 break-words text-base font-semibold">{session?.title || session?.restaurantName || (guest ? 'New bill' : 'The bill')}</h1>
+        {!guest && !routeId && <HomeTabShortcut blocked={actionBlocked} />}
+        {guest && session && <Button size="sm" variant="ghost" disabled={saving || receiptBusy} onClick={() => { setNameError(''); setBillName(session.title ?? session.restaurantName ?? '') }}>Rename</Button>}
+      </div> : <form className="space-y-2" onSubmit={event => { event.preventDefault(); void renameBill() }}>
+        <label className="text-sm">Bill name<input autoFocus className="mt-1 min-h-11 w-full rounded-lg border border-border bg-surface px-3" value={billName} onChange={event => setBillName(event.target.value)} disabled={saving} maxLength={120} /></label>
+        {nameError && <p role="alert" className="text-sm text-danger">{nameError}</p>}
+        <div className="flex gap-2"><Button variant="secondary" disabled={saving} onClick={() => setBillName(null)}>Cancel</Button><Button type="submit" disabled={saving || !billName.trim()}>Save name</Button></div>
+      </form>}
 
-      <fieldset disabled={receiptBusy} className="flex min-w-0 flex-col gap-4">
+      {guest && !routeId && <p className="text-sm text-foreground-muted">New bills are saved to this Tab. Anyone with a Tab link can see the receipt photo.</p>}
+      <fieldset disabled={receiptBusy || billName !== null || (!!guest && isLoading)} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
@@ -364,7 +395,7 @@ export default function BillWorkspace() {
         <ReceiptSection
           hasReceipt={session?.hasReceipt ?? false}
           loading={isLoading}
-          receiptUrl={routeId && session?.hasReceipt ? api.receiptUrl(routeId) : null}
+          receiptUrl={routeId && session?.hasReceipt ? editor.receiptUrl(routeId) : null}
           subtotalCents={session?.subtotalCents ?? 0}
           dishes={dishes}
           hasPortions={portions.some((p) => p.shares > 0)}
@@ -440,7 +471,7 @@ export default function BillWorkspace() {
           )}
         </span>
         {returnTab ? (
-          <Button aria-describedby="bill-status" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={actionBlocked} onClick={() => navigate(`/tab/${returnTab.id}`)}>
+          <Button aria-describedby="bill-status" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={actionBlocked} onClick={() => navigate(guest ? '/' : `/tab/${returnTab.id}`)}>
             {saving ? 'Saving changes…' : 'Back to Tab'}
           </Button>
         ) : (

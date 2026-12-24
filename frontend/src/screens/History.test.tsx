@@ -28,7 +28,7 @@ function mount(path: string, bills = [coffee, dinner], saved = false) {
   const create = vi.spyOn(api, 'createTab').mockResolvedValue({ id: 'created', billPeople: [{}] } as TabDetail)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><Router hook={location.hook}><Switch>
-    <Route path="/" component={BillWorkspace} />
+    <Route path="/">{() => <BillWorkspace />}</Route>
     <Route path="/history" component={HistoryScreen} />
     <Route path="/bill/:id/settle" component={SettleScreen} />
     <Route path="/tab/:id/people">People review</Route>

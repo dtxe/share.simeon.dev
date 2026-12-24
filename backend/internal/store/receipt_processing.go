@@ -15,7 +15,7 @@ func (s *Store) ApplyExtractedReceipt(ctx context.Context, sessionID, ownerUserI
 	}
 	defer tx.Rollback(ctx)
 	var id string
-	err = tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`, sessionID, ownerUserID).Scan(&id)
+	err = tx.QueryRow(ctx, `SELECT id::text FROM bill_sessions WHERE id=$1 AND `+billAccess+` FOR UPDATE`, sessionID, ownerUserID, GuestToken(ctx)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

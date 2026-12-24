@@ -69,14 +69,14 @@ export interface TabBill {
 export interface TabListItem { id: string; title: string; billCount: number; createdAt: string; updatedAt: string }
 export interface TabDetail {
   id: string; title: string; notes: string | null; revision: string; createdAt: string; updatedAt: string
-  shareLinkExists: boolean; shareUrl: string | null; bills: TabBill[]
+  shareLinkExists: boolean; shareUrl: string | null; editUrl?: string; bills: TabBill[]
   people: { id: string; name: string; owedCents: number; contributions: { billId: string; owedCents: number }[] }[]
   billPeople: { id: string; billId: string; name: string; tabPersonId: string | null; owedCents: number }[]
   suggestedPeople: { name: string; personIds: string[] }[]; totals: TabTotals
 }
 export interface PublicTabView {
   title: string; notes: string | null; totals: TabTotals
-  bills: (Omit<TabBill, 'id'> & { key: string })[]
+  bills: (Omit<TabBill, 'id'> & { key: string; receiptKey: string | null })[]
   people: { key: string; name: string; owedCents: number; pending: boolean; contributions: { billKey: string; owedCents: number }[] }[]
 }
 export type TabGroup = { id?: string; name: string; personIds: string[] }
@@ -148,7 +148,89 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return result
 }
 
+export type GuestTabDetail = Pick<TabDetail, 'id' | 'title' | 'notes' | 'revision' | 'bills' | 'billPeople' | 'people' | 'suggestedPeople' | 'totals'>
+type GuestSession = Omit<SessionDetail, 'session'> & {
+  session: Pick<SessionSummary, 'id' | 'title' | 'restaurantName' | 'subtotalCents' | 'totalPaidCents' | 'hasReceipt'>
+}
+
+function billEditor<Detail, Created>(prefix: string) {
+  const credentials = prefix ? 'omit' : 'include'
+  const send = <T>(path: string, init?: RequestInit) => request<T>(prefix + path, { ...init, credentials })
+  return {
+    createSession: () => send<Created>('/sessions', { method: 'POST' }),
+    getSession: (id: string) => send<Detail>(`/sessions/${enc(id)}`),
+    updateSession: (
+      id: string,
+      patch: Partial<{ title: string; restaurantName: string; billDate: string; totalPaidCents: number; notes: string }>,
+    ) => send<void>(`/sessions/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
+    addPerson: (sessionId: string, name: string) =>
+      send<Person>(`/sessions/${enc(sessionId)}/people`, { method: 'POST', body: JSON.stringify({ name }) }),
+    renamePerson: (personId: string, name: string) =>
+      send<void>(`/people/${enc(personId)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+    deletePerson: (personId: string) => send<void>(`/people/${enc(personId)}`, { method: 'DELETE' }),
+
+    addDish: (sessionId: string, dish: { name: string; unitPriceCents: number }) =>
+      send<Dish>(`/sessions/${enc(sessionId)}/dishes`, { method: 'POST', body: JSON.stringify(dish) }),
+    updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) =>
+      send<void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    deleteDish: (dishId: string) => send<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE' }),
+
+    upsertPortion: (dishId: string, personId: string, shares: number) =>
+      send<void>('/portions', { method: 'PUT', body: JSON.stringify({ dishId, personId, shares }) }),
+
+    uploadReceipt: async (sessionId: string, file: File | Blob) => {
+      const form = new FormData()
+      form.append('receipt', file, 'receipt.jpg')
+      const res = await fetch(`/api${prefix}/sessions/${enc(sessionId)}/receipt`, {
+        method: 'POST',
+        credentials,
+        headers: CSRF_HEADERS,
+        body: form,
+      })
+      if (!res.ok) {
+        let message = ''
+        try {
+          const body = await res.json()
+          if (body?.error) message = body.error
+        } catch {
+          // ignore non-JSON error bodies
+        }
+        throw new ApiError(res.status, message || `Upload failed: HTTP ${res.status}.`)
+      }
+      if (!prefix) window.dispatchEvent(new Event('share:bill-changed'))
+    },
+    receiptUrl: (sessionId: string) => `/api${prefix}/sessions/${enc(sessionId)}/receipt`,
+
+    extract: (sessionId: string) =>
+      send<{
+        restaurantName?: string
+        date?: string
+        subtotalCents?: number
+        feesCents?: number
+        tipCents?: number
+        totalPaidCents?: number
+        items: { name: string; priceCents: number }[]
+      }>(`/sessions/${enc(sessionId)}/extract`, { method: 'POST' }),
+  }
+}
+
+export function guestApi(token: string) {
+  const prefix = `/tab-edit/${enc(token)}`
+  return {
+    ...billEditor<GuestSession, { id: string }>(prefix),
+    getTab: () => request<GuestTabDetail>(prefix, { credentials: 'omit' }),
+    updateTab: (patch: { revision: string; title: string; notes: string }) =>
+      request<GuestTabDetail>(prefix, { method: 'PATCH', credentials: 'omit', body: JSON.stringify(patch) }),
+    saveTabPeople: (revision: string, people: TabGroup[]) =>
+      request<GuestTabDetail>(`${prefix}/people`, { method: 'PUT', credentials: 'omit', body: JSON.stringify({ revision, people }) }),
+  }
+}
+
 export const api = {
+  ...billEditor<SessionDetail, SessionSummary>(''),
+  tabEditLink: (id: string, rotate = false) => request<{ editUrl: string }>(`/tabs/${enc(id)}/edit-link${rotate ? '/rotate' : ''}`, { method: 'POST' }),
+  revokeTabEditLink: (id: string) => request<void>(`/tabs/${enc(id)}/edit-link`, { method: 'DELETE' }),
   getTabs: () => request<TabListItem[]>('/me/tabs'),
   getTab: (id: string) => request<TabDetail>(`/tabs/${enc(id)}`),
   createTab: (title: string, billIds: string[]) => request<TabDetail>('/tabs', { method: 'POST', body: JSON.stringify({ title, billIds }) }),
@@ -160,6 +242,7 @@ export const api = {
   shareTab: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share`, { method: 'POST' }),
   rotateTabShare: (id: string) => request<ShareResponse>(`/tabs/${enc(id)}/share/rotate`, { method: 'POST' }),
   revokeTabShare: (id: string) => request<void>(`/tabs/${enc(id)}/share`, { method: 'DELETE' }),
+  publicTabReceiptUrl: (token: string, key: string) => `/api/tab-view/${enc(token)}/receipts/${enc(key)}`,
   getPublicTab: (token: string) => request<PublicTabView>(`/tab-view/${enc(token)}`, { credentials: 'omit' }),
   deleteSession: (id: string) => request<void>(`/sessions/${enc(id)}`, { method: 'DELETE' }),
   getMe: () => request<{ email: string | null; hasEmail: boolean; hasBills: boolean; hasPasskey: boolean; passkeysEnabled: boolean; emailLinksEnabled: boolean }>('/me'),
@@ -184,57 +267,12 @@ export const api = {
       body: JSON.stringify(response),
     }),
 
-  createSession: () => request<SessionSummary>('/sessions', { method: 'POST' }),
-  getSession: (id: string) => request<SessionDetail>(`/sessions/${enc(id)}`),
-  updateSession: (
-    id: string,
-    patch: Partial<{ title: string; restaurantName: string; billDate: string; totalPaidCents: number; notes: string }>,
-  ) => request<void>(`/sessions/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-
-  addPerson: (sessionId: string, name: string) =>
-    request<Person>(`/sessions/${enc(sessionId)}/people`, { method: 'POST', body: JSON.stringify({ name }) }),
-  renamePerson: (personId: string, name: string) =>
-    request<void>(`/people/${enc(personId)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
-  deletePerson: (personId: string) => request<void>(`/people/${enc(personId)}`, { method: 'DELETE' }),
-
   replaceDishes: (
     sessionId: string,
     dishes: { name: string; unitPriceCents: number; source?: string }[],
   ) => request<Dish[]>(`/sessions/${enc(sessionId)}/dishes/bulk`, { method: 'POST', body: JSON.stringify({ dishes }) }),
-  addDish: (sessionId: string, dish: { name: string; unitPriceCents: number }) =>
-    request<Dish>(`/sessions/${enc(sessionId)}/dishes`, { method: 'POST', body: JSON.stringify(dish) }),
-  updateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) =>
-    request<void>(`/dishes/${enc(dishId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  deleteDish: (dishId: string) => request<void>(`/dishes/${enc(dishId)}`, { method: 'DELETE' }),
-
-  upsertPortion: (dishId: string, personId: string, shares: number) =>
-    request<void>('/portions', { method: 'PUT', body: JSON.stringify({ dishId, personId, shares }) }),
-
   getBreakdown: (sessionId: string) =>
     request<{ session: SessionSummary; result: BreakdownResult }>(`/sessions/${enc(sessionId)}/breakdown`),
-
-  uploadReceipt: async (sessionId: string, file: File | Blob) => {
-    const form = new FormData()
-    form.append('receipt', file, 'receipt.jpg')
-    const res = await fetch(`/api/sessions/${enc(sessionId)}/receipt`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: CSRF_HEADERS,
-      body: form,
-    })
-    if (!res.ok) {
-      let message = ''
-      try {
-        const body = await res.json()
-        if (body?.error) message = body.error
-      } catch {
-        // ignore non-JSON error bodies
-      }
-      throw new ApiError(res.status, message || `Upload failed: HTTP ${res.status}.`)
-    }
-    window.dispatchEvent(new Event('share:bill-changed'))
-  },
-  receiptUrl: (sessionId: string) => `/api/sessions/${enc(sessionId)}/receipt`,
 
   requestEmailLink: (body: { email: string } | { priorToken: string }) =>
     request<Record<string, never>>('/auth/email-link/request', { method: 'POST', body: JSON.stringify(body) }),
@@ -245,17 +283,6 @@ export const api = {
   verifyOtp: (email: string, code: string) =>
     request<void>('/auth/otp/verify', { method: 'POST', body: JSON.stringify({ email, code }) }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
-
-  extract: (sessionId: string) =>
-    request<{
-      restaurantName?: string
-      date?: string
-      subtotalCents?: number
-      feesCents?: number
-      tipCents?: number
-      totalPaidCents?: number
-      items: { name: string; priceCents: number }[]
-    }>(`/sessions/${enc(sessionId)}/extract`, { method: 'POST' }),
 
   createShare: (sessionId: string) =>
     request<{ viewToken: string | null; shareUrl: string | null; shareLinkExists: boolean; shareLinkAvailable: boolean }>(`/sessions/${enc(sessionId)}/share`, { method: 'POST' }),

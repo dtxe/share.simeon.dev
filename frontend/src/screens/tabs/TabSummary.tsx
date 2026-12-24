@@ -6,11 +6,12 @@ import { AppHeader } from '../../components/AppHeader'
 import { ShareLinkDrawer } from '../../components/ShareLinkDrawer'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Section } from '../../components/ui/Section'
 import { useActiveOwner } from '../../hooks/useActiveOwner'
 import { useUnsavedWarning } from '../../hooks/useUnsavedWarning'
 import { api, ApiError, type TabDetail } from '../../lib/api'
-import { AddBills } from './AddBills'
+import { AddBills, BillAccessNote } from './AddBills'
 import { ConfirmPerson, PendingPerson } from './ConfirmPerson'
 import { BillStatus, LoadingError, PersonMoney, TabCalculationDetails, TabIssues, TabPersonCard, TabTotalsCard } from './TabCommon'
 import { billIssues, knownPersonAmount, personHasOpenAmounts, plural } from './tabPresentation'
@@ -24,7 +25,7 @@ function startDraft(tab: TabDetail): Draft {
 }
 
 export function TabSummary({ id }: { id: string }) {
-  const query = useQuery({ queryKey: ['tabs', id], queryFn: () => api.getTab(id) })
+  const query = useQuery({ queryKey: ['tabs', id], queryFn: () => api.getTab(id), refetchOnWindowFocus: true, refetchInterval: query => query.state.data?.editUrl ? 30000 : false })
   if (!query.data) return <LoadingError error={query.error} retry={() => void query.refetch()} />
   return <Summary key={id} id={id} tab={query.data} />
 }
@@ -33,7 +34,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
   const [, navigate] = useLocation()
   const qc = useQueryClient()
   const active = useActiveOwner()
-  const bills = useQuery({ queryKey: ['myBills'], queryFn: api.getMyBills })
+  const bills = useQuery({ queryKey: ['myBills'], queryFn: api.getMyBills, refetchOnWindowFocus: true })
   const [billsExpanded, setBillsExpanded] = useState<boolean | null>(null)
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -42,6 +43,8 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
   const [confirmPerson, setConfirmPerson] = useState<string | null>(null)
+  const [access, setAccess] = useState<'view' | 'edit'>('view')
+  const editing = access === 'edit'
   const [shareOpen, setShareOpen] = useState(false)
   const [shareUrl, setShareUrl] = useState<string | null>(tab.shareUrl)
   const [shareExists, setShareExists] = useState(tab.shareLinkExists)
@@ -67,6 +70,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     onSuccess: () => { if (!active()) return; void qc.invalidateQueries({ queryKey: ['tabs'] }); navigate('/history?view=tabs') },
   })
   function edit() {
+    if (tab.editUrl) void bills.refetch()
     save.reset()
     setLatest(null)
     setRefreshError('')
@@ -96,19 +100,33 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     if (pendingPeople.length === 1) setConfirmPerson(pendingPeople[0].id)
     else navigate(`/tab/${id}/people`)
   }
+  function openSharing(mode: 'view' | 'edit') {
+    if (shareBusyRef.current) return
+    setAccess(mode)
+    setShareUrl(mode === 'edit' ? tab.editUrl ?? null : tab.shareUrl)
+    setShareExists(mode === 'edit' ? !!tab.editUrl : tab.shareLinkExists)
+    setShareError('')
+    setShareOpen(true)
+  }
   async function share(action: 'create' | 'rotate' | 'revoke') {
-    if (draft || shareBusyRef.current || tab.bills.length === 0) return
+    if (draft || shareBusyRef.current) return
     shareBusyRef.current = true
     setShareBusy(true)
     setShareError('')
     try {
       if (action === 'revoke') {
-        await api.revokeTabShare(id)
+        if (editing) await api.revokeTabEditLink(id)
+        else await api.revokeTabShare(id)
         if (!active()) return
         setShareUrl(null)
         setShareExists(false)
         setShareOpen(false)
-        setNotice('Link turned off. Previous links no longer open this Tab.')
+        setNotice(editing ? 'Guest editing turned off.' : 'View-only link turned off.')
+      } else if (editing) {
+        const result = await api.tabEditLink(id, action === 'rotate')
+        if (!active()) return
+        setShareUrl(result.editUrl)
+        setShareExists(true)
       } else {
         const result = await (action === 'create' ? api.shareTab(id) : api.rotateTabShare(id))
         if (!active()) return
@@ -137,6 +155,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     <fieldset disabled={save.isPending} className="space-y-2">
       <legend className="mb-2 flex items-center gap-2 font-semibold">Bills in this Tab <Badge>{plural(draft.billIds.length, 'bill')}</Badge></legend>
       <p className="text-sm text-foreground-muted">Removing a bill here changes this Tab only. The original bill is not deleted.</p>
+      {draft.billIds.some(billId => !tab.bills.some(bill => bill.id === billId)) && <BillAccessNote tab={tab} />}
       {bills.isLoading && <p>Loading bills…</p>}
       {bills.isError && <div role="alert">Could not load bills. <Button variant="secondary" onClick={() => void bills.refetch()}>Retry</Button></div>}
       {bills.data?.map(bill => <label className={`${card} flex min-h-14 cursor-pointer items-start gap-3`} key={bill.id}>
@@ -164,7 +183,7 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
     </div>
   </main>
 
-  const addBills = <Button variant={tab.bills.length ? 'ghost' : 'primary'} className="px-2" onClick={() => setAdding(true)}>
+  const addBills = <Button variant={tab.bills.length ? 'ghost' : 'primary'} className={tab.bills.length ? "px-2" : "w-full"} onClick={() => setAdding(true)}>
     <Plus size={16} aria-hidden="true" />Add bills
   </Button>
   const hasBillIssues = tab.bills.some(bill => billIssues(bill).length > 0)
@@ -180,10 +199,13 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
       <details className="relative"><summary className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg text-foreground-muted [&::-webkit-details-marker]:hidden" aria-label="More Tab actions"><MoreHorizontal size={20} aria-hidden="true" /></summary><div className="absolute right-0 z-20 w-48 rounded-lg border border-border bg-surface p-2 shadow-lg"><Button variant="destructive" disabled={remove.isPending} onClick={() => { if (window.confirm('Delete this Tab? Its original bills will not be deleted.')) remove.mutate() }}><Trash2 size={16} aria-hidden="true" />Delete Tab</Button></div></details>
       </div></div>
     </div>
+    {tab.editUrl && <Button variant="secondary" className="self-start" onClick={() => openSharing('edit')}>Guest editing is on · Manage</Button>}
     {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
     {remove.isError && <p role="alert">{errorText(remove.error)}</p>}
     {tab.bills.length === 0 ? <section className={`${card} space-y-3 text-center`}>
-      <h2 className="font-semibold">This Tab has no bills yet</h2><p className="text-sm text-foreground-muted">Sharing requires at least one bill.</p>{addBills}
+      <h2 className="font-semibold">This Tab has no bills yet</h2><p className="text-sm text-foreground-muted">Add your bills or invite guests to add receipts.</p>
+      {addBills}
+      {!tab.editUrl && <Button className="w-full" variant="secondary" onClick={() => openSharing('edit')}>Invite guests</Button>}
     </section> : <>
       <TabTotalsCard totals={tab.totals} bills={tab.bills} />
       <TabIssues totals={tab.totals} bills={tab.bills} tabId={id} onReviewPeople={reviewPeople} />
@@ -208,10 +230,16 @@ function Summary({ id, tab }: { id: string; tab: TabDetail }) {
       <TabCalculationDetails totals={tab.totals} />
       <div className="fixed inset-x-0 bottom-0 z-10 mx-auto flex max-w-md gap-2 border-t border-border bg-background p-4">
         {pendingPeople.length > 0 && <Button variant="secondary" className="flex-1" onClick={reviewPeople}>Review people<Badge>{pendingPeople.length}</Badge></Button>}
-        <Button className="flex-1" disabled={shareBusy} onClick={() => { setShareUrl(tab.shareUrl); setShareExists(tab.shareLinkExists); setShareError(''); setShareOpen(true) }}><Share2 size={16} aria-hidden="true" />Share Tab</Button>
+        <Button className="flex-1" disabled={shareBusy} onClick={() => openSharing('view')}><Share2 size={16} aria-hidden="true" />Share Tab</Button>
       </div>
     </>}
     <ConfirmPerson tab={tab} personId={confirmPerson} onClose={() => setConfirmPerson(null)} onConfirmed={setNotice} />
-    <ShareLinkDrawer open={shareOpen} onOpenChange={setShareOpen} title="Share this Tab" disclosure="Anyone with this link can see the note and people’s totals. It does not grant access to the original bills." shareUrl={shareUrl} shareLinkExists={shareExists} shareLinkAvailable={!!shareUrl} rotateConfirm={rotateConfirm} onRotateConfirmChange={setRotateConfirm} onRotate={() => void share('rotate')} onRevoke={() => void share('revoke')} onCreate={() => void share('create')} rotating={shareBusy} error={shareError} />
+    <ShareLinkDrawer open={shareOpen} onOpenChange={setShareOpen} title="Share this Tab"
+      accessOptions={<SegmentedControl aria-label="Link access" value={access} onChange={openSharing} options={[{ value: 'view', label: 'View only' }, { value: 'edit', label: 'Can edit' }]} />}
+      editing={editing}
+      disclosure={editing
+        ? 'Anyone with this link can edit the Tab, change its original bills and splits, and add or replace receipts. Changes also appear wherever those bills are shared.'
+        : 'Anyone with this link can see the Tab note, people’s totals and receipt photos. They can’t edit the Tab or its bills.'}
+      shareUrl={shareUrl} shareLinkExists={shareExists} shareLinkAvailable={!!shareUrl} rotateConfirm={rotateConfirm} onRotateConfirmChange={setRotateConfirm} onRotate={() => void share('rotate')} onRevoke={() => void share('revoke')} onCreate={() => void share('create')} rotating={shareBusy} error={shareError} />
   </main>
 }

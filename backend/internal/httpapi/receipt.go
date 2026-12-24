@@ -124,7 +124,7 @@ func receiptAuthFailure(w http.ResponseWriter) {
 }
 
 func (s *Server) handleUploadReceipt(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -172,7 +172,7 @@ func (s *Server) handleUploadReceipt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -202,12 +202,14 @@ func (s *Server) serveReceipt(w http.ResponseWriter, ctx context.Context, sess *
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Content-Disposition", `inline; filename="receipt.jpg"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+	}
 	_, _ = io.Copy(w, f)
 }
 
 func (s *Server) handleExtract(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}

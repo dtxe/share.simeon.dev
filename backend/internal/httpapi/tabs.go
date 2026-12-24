@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"share/backend/internal/store"
 )
 
 func tabError(w http.ResponseWriter, err error) {
@@ -78,7 +79,7 @@ func lockTab(ctx context.Context, tx pgx.Tx, id, owner string) error {
 		return err
 	}
 	var found string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM tabs WHERE id=$1 AND owner_user_id=$2 FOR UPDATE`, id, owner).Scan(&found); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM tabs WHERE id=$1 AND owner_user_id=$2 AND ($3::text IS NULL OR edit_token=$3) FOR UPDATE`, id, owner, store.GuestToken(ctx)).Scan(&found); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `SELECT b.id FROM bill_sessions b JOIN tab_bills tb ON tb.bill_id=b.id WHERE tb.tab_id=$1 ORDER BY b.id FOR UPDATE OF b`, id); err != nil {
@@ -194,11 +195,10 @@ func (s *Server) handleTabCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, d)
 }
 func (s *Server) handleTabGet(w http.ResponseWriter, r *http.Request) {
-	owner, ok := requireUser(w, r)
+	id, owner, ok := requireTabEditor(w, r)
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
 	if !validUUID(id) {
 		tabError(w, errTabInvalid)
 		return
@@ -220,7 +220,7 @@ func (s *Server) handleTabGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, d)
+	writeTabDetail(w, r, d)
 }
 
 type tabPatch struct {
@@ -250,11 +250,10 @@ func (b *tabPatch) UnmarshalJSON(data []byte) error {
 }
 
 func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
-	owner, ok := requireUser(w, r)
+	id, owner, ok := requireTabEditor(w, r)
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
 	var b tabPatch
 	if !validUUID(id) {
 		tabError(w, errTabInvalid)
@@ -283,6 +282,10 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 			tabError(w, errTabInvalid)
 			return
 		}
+	}
+	if _, guest := store.Guest(r.Context()); guest && b.BillIDs != nil {
+		tabError(w, errTabInvalid)
+		return
 	}
 	if b.BillIDs != nil && !tabIDs(*b.BillIDs, 0) {
 		tabError(w, errTabInvalid)
@@ -328,7 +331,7 @@ func (s *Server) handleTabPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, d)
+	writeTabDetail(w, r, d)
 }
 
 type tabGroupInput struct {
@@ -357,11 +360,10 @@ func (g *tabGroupInput) UnmarshalJSON(data []byte) error {
 }
 
 func (s *Server) handleTabPeople(w http.ResponseWriter, r *http.Request) {
-	owner, ok := requireUser(w, r)
+	id, owner, ok := requireTabEditor(w, r)
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
 	var b struct {
 		Revision string          `json:"revision"`
 		People   []tabGroupInput `json:"people"`
@@ -489,7 +491,7 @@ func (s *Server) handleTabPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, d)
+	writeTabDetail(w, r, d)
 }
 func (s *Server) handleTabDelete(w http.ResponseWriter, r *http.Request) {
 	owner, ok := requireUser(w, r)

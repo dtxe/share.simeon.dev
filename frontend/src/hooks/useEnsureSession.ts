@@ -6,15 +6,14 @@ import { api } from '../lib/api'
 // picked, first person/item committed, total paid saved) rather than on
 // every load of `/` — create-session is per-IP rate-limited, and eagerly
 // creating one per page view would spam empty rows.
-export function useEnsureSession(routeId: string | undefined) {
+export function useEnsureSession(routeId: string | undefined, create: () => Promise<{ id: string }> = api.createSession) {
   const inflight = useRef<Promise<string> | null>(null)
   const qc = useQueryClient()
 
   const ensure = useCallback((): Promise<string> => {
     if (routeId) return Promise.resolve(routeId)
     if (!inflight.current) {
-      inflight.current = api
-        .createSession()
+      inflight.current = create()
         .then((sess) => {
           qc.invalidateQueries({ queryKey: ['myBills'] })
           // The caller navigates only after its first write succeeds. Navigating
@@ -27,7 +26,7 @@ export function useEnsureSession(routeId: string | undefined) {
         })
     }
     return inflight.current
-  }, [routeId, qc])
+  }, [routeId, qc, create])
 
   return ensure
 }
