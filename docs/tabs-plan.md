@@ -12,7 +12,7 @@ UI follow-up: the original control layout below is superseded by the screenshot-
 
 ## UX
 
-History has Bills/Tabs navigation and an accessible bill selection mode. Select at least two bills, name the Tab, then match people. Saved Tabs are discoverable in History. A Tab can later have zero or one bills; show useful empty states instead of blocking removal.
+History has Bills/Tabs navigation and an accessible bill selection mode. Select one or more bills, name the Tab, then match people. Saved Tabs are discoverable in History. A Tab can later have zero bills. Show useful empty states instead of blocking removal.
 
 Match people is a non-drag-only form: bill people are grouped under canonical Tab people; users can select another group, separate a person, and rename groups. Suggested same-name groups are clearly labelled as suggestions until Save confirms them. Pending source people after a source bill changes trigger a review banner. Keep pending amounts visible in the summary.
 
@@ -43,7 +43,7 @@ All owner requests use existing session/CSRF checks. Errors use the existing `{e
 ### Owner routes
 
 - `GET /me/tabs` -> `TabListItem[]`.
-- `POST /tabs` body `{title: string, billIds: string[]}` -> `TabDetail` (201). Require 2..50 unique owned bills at creation. Initially all bill people are pending, then the UI confirms suggestions via the people endpoint.
+- `POST /tabs` body `{title: string, billIds: string[]}` -> `TabDetail` (201). Require 1..50 unique owned bills at creation. Initially all bill people are pending, then the UI confirms suggestions via the people endpoint.
 - `GET /tabs/:id` -> `TabDetail`.
 - `PATCH /tabs/:id` body `{revision: string, title?: string, notes?: string, billIds?: string[]}` -> `TabDetail`. Membership is a complete ordered replacement, 0..50 unique owned bills; prune removed bill-person mappings atomically.
 - `PUT /tabs/:id/people` body `{revision: string, people: {id?: string, name: string, personIds: string[]}[]}` -> `TabDetail`. Full atomic replacement of canonical groups and mappings. Existing canonical IDs are Tab-scoped; omitted IDs create new groups. Require every current source person mapped exactly once; reject stale roster or stale Tab edits as 409. No cross-owner/nonmember links. Enforce containment using composite foreign keys between source person+bill, member bill+Tab, and canonical person+Tab, not independent FKs alone. Use a NOT NULL owner FK with NO ACTION so a missed account-merge path fails instead of silently losing Tabs.

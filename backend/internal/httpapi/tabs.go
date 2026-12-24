@@ -155,7 +155,7 @@ func (s *Server) handleTabCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Title = strings.TrimSpace(body.Title)
-	if !validTabString(body.Title, 100) || !tabIDs(body.BillIDs, 2) {
+	if !validTabString(body.Title, 100) || !tabIDs(body.BillIDs, 1) {
 		tabError(w, errTabInvalid)
 		return
 	}

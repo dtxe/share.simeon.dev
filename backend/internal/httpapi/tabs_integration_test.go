@@ -121,6 +121,14 @@ func TestTabsAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{}}, 400)
+	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": bills[2:]}, 404)
+	first := call("POST", "/api/tabs", ownerToken, map[string]any{"title": "Trip", "billIds": bills[:1]}, 201)
+	var trip tabDetail
+	if err := json.Unmarshal(first.Body.Bytes(), &trip); err != nil || len(trip.Bills) != 1 || trip.Bills[0].ID != bills[0] || trip.ShareExists || trip.Totals.Pending != 101 {
+		t.Fatalf("expected a private one-bill Tab with unconfirmed people: %s", first.Body.String())
+	}
+	call("DELETE", "/api/tabs/"+trip.ID, ownerToken, nil, 204)
 	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[0]}}, 400)
 	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "X", "billIds": []string{bills[0], bills[2]}}, 404)
 	call("POST", "/api/tabs", ownerToken, map[string]any{"title": "bad\x00title", "billIds": bills[:2]}, 400)
