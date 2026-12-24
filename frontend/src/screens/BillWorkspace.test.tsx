@@ -326,8 +326,11 @@ it('keeps a failed price edit and skips the deletion', async () => {
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringMatching(/Could not save/))
   expect(price.value).toBe('3.00')
   expect(remove).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Review split' })).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: /Scan receipt/ })).toHaveProperty('disabled', true)
   await user.click(screen.getByRole('button', { name: 'Discard edit' }))
   expect(price.value).toBe('1.00')
+  expect(screen.getByRole('button', { name: 'Review split' })).toHaveProperty('disabled', false)
 })
 
 it('restores an older deletion after reloading without showing a new quick notice', async () => {

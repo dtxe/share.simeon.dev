@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Circle, CircleCheck, Loader2, Trash2, Upload } from 'lucide-react'
 import { ApiError, type Dish } from '../lib/api'
 import { formatCents } from '../lib/split'
@@ -82,7 +82,14 @@ export function ReceiptSection({
   const [confirmReupload, setConfirmReupload] = useState(false)
   const [pendingUpload, setPendingUpload] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
-  const [hasDraft, setHasDraft] = useState(!!(initialDraft.name || initialDraft.priceDollars))
+  const [adding, setAdding] = useState(!!(initialDraft.name || initialDraft.priceDollars))
+  const [pendingEdits, setPendingEdits] = useState(0)
+  const trackEdit = useCallback(() => {
+    setPendingEdits(count => count + 1)
+    return () => setPendingEdits(count => count - 1)
+  }, [])
+  const hasDraft = adding || pendingEdits > 0
+  useEffect(() => { onDraftChange(hasDraft) }, [hasDraft, onDraftChange])
   const scanning = stage === 'uploading' || stage === 'parsing'
   const busy = pendingUpload || scanning
 
@@ -193,12 +200,9 @@ export function ReceiptSection({
           </>
         )}
         {dishes.map((d) => (
-          <DishEditorRow key={d.id} dish={d} onUpdate={(patch) => onUpdateDish(d.id, patch)} deleteDisabled={deleteDisabled} onDelete={(saved) => onDeleteDish(d.id, saved)} />
+          <DishEditorRow key={d.id} dish={d} trackEdit={trackEdit} onUpdate={(patch) => onUpdateDish(d.id, patch)} deleteDisabled={deleteDisabled} onDelete={(saved) => onDeleteDish(d.id, saved)} />
         ))}
-        <AddDishRow onAdd={onAddDish} initialDraft={initialDraft} onDraftUpdate={onDraftUpdate} disabled={busy} onDraftChange={(pending) => {
-          setHasDraft(pending)
-          onDraftChange(pending)
-        }} />
+        <AddDishRow onAdd={onAddDish} initialDraft={initialDraft} onDraftUpdate={onDraftUpdate} disabled={busy} onDraftChange={setAdding} />
       </div>
 
       <div className="flex items-center justify-between border-t border-dashed border-border pt-2 text-sm">
@@ -223,11 +227,13 @@ function ShimmerRow() {
 
 function DishEditorRow({
   dish,
+  trackEdit,
   onUpdate,
   onDelete,
   deleteDisabled,
 }: {
   dish: Dish
+  trackEdit: () => () => void
   onUpdate: (patch: Partial<{ name: string; unitPriceCents: number }>) => Promise<void>
   onDelete: (saved: Promise<boolean>) => Promise<void>
   deleteDisabled?: boolean
@@ -239,6 +245,11 @@ function DishEditorRow({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const pending = useRef<Promise<boolean> | null>(null)
+  // Keep failed edits pending until saved, discarded or removed with the row.
+  const dirty = editedName != null || editedPrice != null
+  useEffect(() => {
+    if (dirty) return trackEdit()
+  }, [dirty, trackEdit])
 
   // Moving from an input to the trash button fires blur before click. Share
   // that save with the delete handler so a failed edit never removes the row.
