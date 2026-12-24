@@ -44,6 +44,19 @@ func (agentTestStorage) Compress(context.Context, string) (string, int, int, err
 	return "", 0, 0, errors.New("skip asynchronous compression in test")
 }
 
+type replacingStorage struct {
+	agentTestStorage
+	replace func()
+}
+
+func (r replacingStorage) Open(ctx context.Context, path string) (io.ReadCloser, error) {
+	f, err := r.agentTestStorage.Open(ctx, path)
+	if err == nil {
+		r.replace()
+	}
+	return f, err
+}
+
 type agentTestScanner struct {
 	calls    int
 	currency string
@@ -201,6 +214,12 @@ func TestAgentReceiptLifecycle(t *testing.T) {
 	attach := obj{"requestId": uuid.NewString(), "uploadId": first}
 	queued := call("attach_receipt", guest, attach, 202)
 	bill := queued["billId"].(string)
+	billInfo := func(ref string) obj {
+		return call("get_bill", ref, obj{"billId": bill}, 200)
+	}
+	if info := billInfo(ownerRef); info["canRescan"] != false || info["scanStatus"] != "none" {
+		t.Fatal("another credential can rescan or read a private job")
+	}
 	if replay := call("attach_receipt", guest, attach, 202); replay["scanId"] != queued["scanId"] {
 		t.Fatal("scan replay created a new job")
 	}
@@ -263,10 +282,43 @@ func TestAgentReceiptLifecycle(t *testing.T) {
 		return call("scan_receipt", guest, obj{"requestId": uuid.NewString(), "billId": bill, "billRevision": current().BillRevision, "replaceItems": true}, 202)["scanId"]
 	}
 	scanner.currency = "EUR"
-	if scanOnce(guest, rescan(), "failed")["code"] != "currency_review" || !current().ItemsNeedReview {
+	foreignScan := rescan()
+	if scanOnce(guest, foreignScan, "failed")["code"] != "currency_review" || !current().ItemsNeedReview {
 		t.Fatal("missing currency review")
 	}
 	scanner.currency = ""
+	if _, err := pool.Exec(ctx, `UPDATE agent_receipt_scans SET created_at=now()-interval '26 hours' WHERE id=$1`, foreignScan); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cleanupAgentReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if info := billInfo(ownerRef); info["currencyReview"] != true || info["canRescan"] != false {
+		t.Fatal("currency review lost after job cleanup")
+	}
+	if blocked := call("scan_receipt", guest, obj{"requestId": uuid.NewString(), "billId": bill, "billRevision": current().BillRevision, "replaceItems": true}, 409); blocked["code"] != "currency_review" {
+		t.Fatal("currency check did not block rescan")
+	}
+	replaceManual := func() {
+		id := stage(guest, bill)
+		call("attach_receipt", guest, obj{"requestId": uuid.NewString(), "billRevision": current().BillRevision,
+			"uploadId": id, "replacePhoto": true, "scan": false}, 200)
+	}
+	replaceManual()
+	if info := billInfo(guest); info["currencyReview"] != true || info["scanStatus"] != "none" {
+		t.Fatal("an identical re-upload bypassed currency review or inherited old job status")
+	}
+	original := jpg
+	jpg = bytes.Buffer{}
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 9, 9)), nil); err != nil {
+		t.Fatal(err)
+	}
+	replaceManual()
+	if info := billInfo(guest); info["currencyReview"] != false || info["canRescan"] != true {
+		t.Fatal("a different photo inherited currency review")
+	}
+	jpg = original
+	replaceManual()
 	scanner.during = func() {
 		if _, err := pool.Exec(ctx, `UPDATE bill_sessions SET title='Concurrent edit' WHERE id=$1`, bill); err != nil {
 			t.Fatal(err)
@@ -291,6 +343,9 @@ func TestAgentReceiptLifecycle(t *testing.T) {
 		t.Fatal("interrupted provider charge was replayed")
 	}
 	cfg.LLMAPIKey = ""
+	if info := billInfo(guest); info["canRescan"] != false {
+		t.Fatal("unconfigured extractor offered a scan")
+	}
 	call("scan_receipt", guest, obj{"requestId": uuid.NewString(), "billId": bill, "billRevision": current().BillRevision, "replaceItems": true}, 503)
 	cfg.LLMAPIKey = "fake"
 	cfg.RateLimitsEnabled = true
@@ -328,6 +383,18 @@ func TestAgentReceiptLifecycle(t *testing.T) {
 	}
 	call("get_receipt_status", ownerRef, obj{"scanId": ownerScan["scanId"]}, 401)
 	call("upload_receipt_file", pending["uploadToken"].(string), jpg.Bytes(), 410)
+	// Revocation and replacement must be possible while the image is read.
+	// The second check must suppress the previously authorized bytes.
+	storage := s.Receipts.(agentTestStorage)
+	s.Receipts = replacingStorage{storage, func() {
+		editCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(editCtx, `UPDATE bill_sessions SET receipt_image_path='new/photo.jpg' WHERE id=$1`, bill); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	call("get_receipt_image", guest, obj{"billId": bill}, 409)
+	s.Receipts = storage
 	if _, err := pool.Exec(ctx, `UPDATE bill_sessions SET receipt_kind='pdf_preview' WHERE id=$1`, bill); err != nil {
 		t.Fatal(err)
 	}

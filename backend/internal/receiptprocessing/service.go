@@ -52,7 +52,21 @@ func (s *Service) ProcessDocument(ctx context.Context, sessionID, ownerUserID st
 	if err != nil {
 		return llm.ExtractedReceipt{}, err
 	}
+	if expected := store.ExpectedBillRevision(ctx); expected != "" && expected != sess.BillRevision {
+		return llm.ExtractedReceipt{}, store.ErrBillConflict
+	}
+	if sess.CurrencyReview {
+		return llm.ExtractedReceipt{}, &Error{Status: 409, Message: "Enter USD amounts manually or replace the photo with a USD receipt", Err: ErrCurrencyReview}
+	}
 	result, err := s.Extract(ctx, sessionID, input)
+	if errors.Is(err, ErrCurrencyReview) {
+		if store.ExpectedBillRevision(ctx) == "" {
+			ctx = store.WithBillRevision(ctx, sess.BillRevision)
+		}
+		if markErr := s.Store.MarkCurrencyReview(ctx, sessionID, ownerUserID); markErr != nil {
+			return llm.ExtractedReceipt{}, markErr
+		}
+	}
 	if err != nil {
 		return llm.ExtractedReceipt{}, err
 	}

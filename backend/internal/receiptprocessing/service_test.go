@@ -54,10 +54,11 @@ func TestValidatedReceipt(t *testing.T) {
 }
 
 type documentStrategy struct {
-	calls   int
-	input   llm.ReceiptInput
-	invalid bool
-	observe func()
+	calls    int
+	input    llm.ReceiptInput
+	invalid  bool
+	currency string
+	observe  func()
 }
 
 func (f *documentStrategy) Name() string  { return "document-test" }
@@ -72,7 +73,7 @@ func (f *documentStrategy) RunDocument(_ context.Context, input llm.ReceiptInput
 	}
 	f.input = input
 	cost := 1
-	receipt := llm.ExtractedReceipt{RestaurantName: "Tea shop", TotalPaidCents: 250, Items: []llm.ExtractedItem{{Name: "tea", PriceCents: 200, Quantity: 1}}}
+	receipt := llm.ExtractedReceipt{Currency: f.currency, RestaurantName: "Tea shop", TotalPaidCents: 250, Items: []llm.ExtractedItem{{Name: "tea", PriceCents: 200, Quantity: 1}}}
 	if f.invalid {
 		receipt.Items[0].Quantity = math.NaN()
 	}
@@ -147,6 +148,23 @@ func TestProcessDocumentPersistsAndAccounts(t *testing.T) {
 	if _, err := service.ProcessDocument(ctx, sess.ID, user, llm.ReceiptInput{Text: strings.Repeat("x", llm.MaxReceiptTextBytes+1)}); err == nil || strategy.calls != calls {
 		t.Fatal("input bound bypass")
 	}
+	t.Run("foreign currency blocks repeated extraction", func(t *testing.T) {
+		foreign, err := st.CreateSession(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		strategy := &documentStrategy{currency: "EUR"}
+		svc := Service{Cfg: service.Cfg, Store: st, Extractor: strategy}
+		for i := 0; i < 2; i++ {
+			if _, err := svc.ProcessDocument(ctx, foreign.ID, user, llm.ReceiptInput{Text: "Tea €2"}); !errors.Is(err, ErrCurrencyReview) {
+				t.Fatalf("scan %d: %v", i, err)
+			}
+		}
+		saved, err := st.GetSession(ctx, foreign.ID, user)
+		if err != nil || strategy.calls != 1 || !saved.CurrencyReview || !saved.ItemsNeedReview || !saved.TotalNeedsReview || saved.TotalPaidCents != nil || saved.RestaurantName != nil {
+			t.Fatalf("currency review did not preserve manual draft: %+v %v", saved, err)
+		}
+	})
 	// Paid admission fails closed when Redis is unavailable.
 	service.RL, err = ratelimit.New("redis://127.0.0.1:1?dial_timeout=10ms&read_timeout=10ms&write_timeout=10ms&max_retries=0")
 	if err != nil {

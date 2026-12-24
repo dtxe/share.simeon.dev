@@ -128,7 +128,8 @@ func (s *Server) cleanupAgentReceipts(ctx context.Context) error {
         UPDATE agent_receipt_scans SET state='expired',error_code='scan_expired'
             WHERE state='queued' AND created_at<=now()-interval '30 minutes';
         DELETE FROM agent_receipt_scans WHERE created_at<now()-interval '25 hours' AND state NOT IN ('queued','running');
-        DELETE FROM agent_receipt_uploads WHERE created_at<now()-interval '26 hours' AND state IN ('expired','failed','attached');
+        DELETE FROM agent_receipt_uploads WHERE created_at<now()-interval '26 hours' AND state IN ('expired','failed','attached')
+          AND NOT EXISTS(SELECT FROM receipt_deletion_queue q WHERE q.path=agent_receipt_uploads.path);
         DELETE FROM agent_requests WHERE expires_at<=now();
         DELETE FROM agent_delete_previews WHERE expires_at<=now();`)
 	return err
@@ -167,7 +168,7 @@ func (s *Server) runReceiptScan(ctx context.Context) error {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT receipt_image_path,receipt_image_compressed FROM bill_sessions
-            WHERE id=$1 AND owner_user_id=$2 AND receipt_kind='photo' AND receipt_image_path IS NOT NULL`,
+            WHERE id=$1 AND owner_user_id=$2 AND receipt_kind='photo' AND receipt_image_path IS NOT NULL AND NOT currency_review`,
 			j.bill, j.access.OwnerID).Scan(&sess.ReceiptImagePath, &sess.ReceiptImageCompressed)
 	}
 	if err = pgx.BeginFunc(ctx, s.Pool, check); err != nil {
@@ -215,7 +216,7 @@ func (s *Server) runReceiptScan(ctx context.Context) error {
 				code = problem.Code
 			}
 			if _, err := tx.Exec(ctx, `UPDATE bill_sessions SET items_need_review=true,
-                total_needs_review=total_needs_review OR $3 WHERE id=$1 AND owner_user_id=$2`, j.bill, j.access.OwnerID, code == "currency_review"); err != nil {
+                currency_review=currency_review OR $3, total_needs_review=total_needs_review OR $3 WHERE id=$1 AND owner_user_id=$2`, j.bill, j.access.OwnerID, code == "currency_review"); err != nil {
 				return err
 			}
 		}
@@ -225,7 +226,10 @@ func (s *Server) runReceiptScan(ctx context.Context) error {
 		if err == nil && tag.RowsAffected() != 1 {
 			return pgx.ErrNoRows
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return checkAgentExpiry(ctx, tx, j.access)
 	})
 	if err != nil {
 		return s.finishScanConflict(ctx, j, err)

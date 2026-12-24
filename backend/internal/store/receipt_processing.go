@@ -43,3 +43,13 @@ func ApplyExtractedReceiptTx(ctx context.Context, tx pgx.Tx, sessionID, ownerUse
         WHERE id=$1`, sessionID, subtotal, patch.RestaurantName, patch.BillDate, patch.TotalPaidCents, patch.TotalSource)
 	return err
 }
+
+// MarkCurrencyReview blocks rescans for the current image even after the
+// extraction telemetry expires. No provider amounts or metadata are saved.
+func (s *Store) MarkCurrencyReview(ctx context.Context, id, owner string) error {
+	return s.withBillLock(ctx, owner, billByID, id, func(tx pgx.Tx, id string) error {
+		_, err := tx.Exec(ctx, `UPDATE bill_sessions SET currency_review=true,
+            items_need_review=true,total_needs_review=true,updated_at=now() WHERE id=$1`, id)
+		return err
+	})
+}

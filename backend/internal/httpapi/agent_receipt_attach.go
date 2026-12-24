@@ -148,7 +148,7 @@ func (s *Server) attachReceipt(ctx context.Context, tx pgx.Tx, a agentAccess, re
 			return nil, err
 		}
 		if hasPhoto && !req.ReplacePhoto {
-			return nil, agentError(409, "replace_photo_required", "Confirm replacing the existing receipt photo.")
+			return nil, agentError(409, "replace_photo_required", "If replacement was requested, mention where the photo will appear and set replacePhoto to true.")
 		}
 	}
 	revision, err := store.SetReceiptTx(store.WithBillRevision(ctx, req.Revision), tx, p.bill, a.OwnerID, p.path, "photo", p.digest)
@@ -169,18 +169,21 @@ func (s *Server) attachReceipt(ctx context.Context, tx pgx.Tx, a agentAccess, re
 }
 
 func (s *Server) queueReceiptScan(ctx context.Context, tx pgx.Tx, a agentAccess, tab, bill, revision, upload string, replace bool) (any, error) {
-	var photo, active bool
+	var photo, active, currencyReview bool
 	var items, portions, used int
-	err := tx.QueryRow(ctx, `SELECT receipt_kind='photo' AND receipt_image_path IS NOT NULL,extract_count,
+	err := tx.QueryRow(ctx, `SELECT receipt_kind='photo' AND receipt_image_path IS NOT NULL,extract_count,currency_review,
         EXISTS(SELECT FROM agent_receipt_scans WHERE bill_id=$1 AND state IN ('queued','running')),
         (SELECT count(*) FROM dishes WHERE session_id=$1),
         (SELECT count(*) FROM portions p JOIN dishes d ON p.dish_id=d.id WHERE d.session_id=$1 AND shares>0)
-        FROM bill_sessions WHERE id=$1 AND owner_user_id=$2`, bill, a.OwnerID).Scan(&photo, &used, &active, &items, &portions)
+        FROM bill_sessions WHERE id=$1 AND owner_user_id=$2`, bill, a.OwnerID).Scan(&photo, &used, &currencyReview, &active, &items, &portions)
 	if err != nil {
 		return nil, err
 	}
 	if !photo {
 		return nil, agentError(415, "unsupported_format", "Upload a receipt photo or enter the items manually.")
+	}
+	if currencyReview {
+		return nil, agentError(409, "currency_review", "Enter USD amounts manually or replace the photo with a USD receipt.")
 	}
 	if active {
 		return nil, errScanActive

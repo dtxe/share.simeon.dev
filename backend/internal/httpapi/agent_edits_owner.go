@@ -107,7 +107,7 @@ type agentListInput struct {
 	Limit  int    `json:"limit"`
 }
 
-func agentList(ctx context.Context, tx pgx.Tx, a agentAccess, op string, body []byte) (any, error) {
+func agentList(ctx context.Context, tx pgx.Tx, a agentAccess, op string, body []byte, scanEnabled bool) (any, error) {
 	var in struct {
 		agentListInput
 		From       *string `json:"from"`
@@ -189,7 +189,7 @@ func agentList(ctx context.Context, tx pgx.Tx, a agentAccess, op string, body []
 			}
 			results = append(results, map[string]any{"tabId": d.ID, "title": d.Title, "billCount": len(d.Bills), "revision": d.Revision, "createdAt": d.Created})
 		} else {
-			b, err := agentBillData(ctx, tx, a, id)
+			b, err := agentBillData(ctx, tx, a, id, scanEnabled)
 			if err != nil {
 				return nil, err
 			}

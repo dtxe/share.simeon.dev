@@ -32,6 +32,7 @@ func editDate(s *string) (*time.Time, error) {
 }
 
 func (s *Server) agentEdit(ctx context.Context, tx pgx.Tx, a agentAccess, op string, body []byte) (any, error) {
+	scanEnabled := s.Extractor != nil && s.Cfg.LLMAPIKey != ""
 	switch op {
 	case "get_bill":
 		var req struct {
@@ -51,11 +52,11 @@ func (s *Server) agentEdit(ctx context.Context, tx pgx.Tx, a agentAccess, op str
 		if err = checkDestination(ctx, tx, a, tab, req.BillID); err != nil {
 			return nil, err
 		}
-		return agentBillData(ctx, tx, a, req.BillID)
+		return agentBillData(ctx, tx, a, req.BillID, scanEnabled)
 	case "edit_bill", "create_bill":
-		return agentChangeBill(ctx, tx, a, op, body)
+		return agentChangeBill(ctx, tx, a, op, body, scanEnabled)
 	case "list_tabs", "list_bills":
-		return agentList(ctx, tx, a, op, body)
+		return agentList(ctx, tx, a, op, body, scanEnabled)
 	case "delete_bill", "delete_tab":
 		return agentDelete(ctx, tx, a, op, body)
 	default:
@@ -108,20 +109,21 @@ const agentPortionsQuery = `SELECT p.dish_id::text,p.person_id::text,p.shares::f
 
 // The caller holds the parent lock or a repeatable-read snapshot. Project
 // only editor fields. In particular, never serialize a session or scan row.
-func agentBillData(ctx context.Context, tx pgx.Tx, a agentAccess, id string) (map[string]any, error) {
+func agentBillData(ctx context.Context, tx pgx.Tx, a agentAccess, id string, scanEnabled bool) (map[string]any, error) {
 	var title, merchant, date, notes *string
 	var revision, kind, source, scan string
 	var created time.Time
 	var total *int64
 	var count int
-	var itemsReview, totalReview, photo bool
+	var itemsReview, totalReview, photo, currencyReview, active bool
 	err := tx.QueryRow(ctx, `SELECT title,restaurant_name,bill_date::text,CASE WHEN $3::text IS NULL THEN notes END,
  bill_revision::text,receipt_kind,total_source,items_need_review,total_needs_review,total_paid_cents,
- receipt_image_path IS NOT NULL,extract_count,created_at,
- COALESCE((SELECT state FROM agent_receipt_scans WHERE bill_id=$1 AND binding=$4 ORDER BY created_at DESC LIMIT 1),'none')
+ receipt_image_path IS NOT NULL,extract_count,created_at,currency_review,
+ EXISTS(SELECT FROM agent_receipt_scans WHERE bill_id=$1 AND state IN ('running','queued')),
+ COALESCE((SELECT state FROM agent_receipt_scans WHERE bill_id=$1 AND binding=$4 AND bill_revision>=b.receipt_revision ORDER BY created_at DESC LIMIT 1),'none')
  FROM bill_sessions b WHERE id=$1 AND owner_user_id=$2 AND ($3::text IS NULL OR EXISTS(
  SELECT FROM tabs t JOIN tab_bills tb ON tb.tab_id=t.id WHERE tb.bill_id=b.id AND t.edit_token=$3 AND t.owner_user_id=b.owner_user_id))`,
-		id, a.OwnerID, store.GuestToken(ctx), a.Binding).Scan(&title, &merchant, &date, &notes, &revision, &kind, &source, &itemsReview, &totalReview, &total, &photo, &count, &created, &scan)
+		id, a.OwnerID, store.GuestToken(ctx), a.Binding).Scan(&title, &merchant, &date, &notes, &revision, &kind, &source, &itemsReview, &totalReview, &total, &photo, &count, &created, &currencyReview, &active, &scan)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +172,8 @@ func agentBillData(ctx context.Context, tx pgx.Tx, a agentAccess, id string) (ma
 		"billId": id, "billRevision": revision, "title": title, "restaurantName": merchant, "billDate": date, "createdAt": created,
 		"totalPaidCents": total, "totalSource": source, "currency": "USD", "subtotalCents": result.SubtotalCents, "allocationGapCents": gap,
 		"itemsNeedReview": itemsReview, "totalNeedsReview": totalReview, "hasReceipt": photo, "receiptKind": kind,
-		"canRescan": photo && kind == "photo" && count < maxExtractPerSession && scan != "running" && scan != "queued", "scanStatus": scan,
+		"currencyReview": currencyReview,
+		"canRescan":      scanEnabled && a.Access == "manage" && photo && kind == "photo" && count < maxExtractPerSession && !active && !currencyReview, "scanStatus": scan,
 		"people": people, "dishes": dishes, "portions": portions, "breakdown": result, "tasks": tasks,
 		"readyToShare": ready, "provisional": !ready || len(tasks) > 0,
 	}
@@ -248,7 +251,7 @@ type agentBillEdit struct {
 	DryRun       bool   `json:"dryRun"`
 }
 
-func agentChangeBill(ctx context.Context, tx pgx.Tx, a agentAccess, op string, body []byte) (any, error) {
+func agentChangeBill(ctx context.Context, tx pgx.Tx, a agentAccess, op string, body []byte, scanEnabled bool) (any, error) {
 	var req agentBillEdit
 	if op == "create_bill" {
 		if err := agentDecode(body, &req.agentBillFields); err != nil {
@@ -302,7 +305,7 @@ func agentChangeBill(ctx context.Context, tx pgx.Tx, a agentAccess, op string, b
 	if err != nil {
 		return nil, err
 	}
-	result, err := agentBillData(ctx, tx, a, req.BillID)
+	result, err := agentBillData(ctx, tx, a, req.BillID, scanEnabled)
 	if err != nil {
 		return nil, err
 	}
