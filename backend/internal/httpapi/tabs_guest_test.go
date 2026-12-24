@@ -135,7 +135,23 @@ func TestTabGuest(t *testing.T) {
 	}
 	person := field(call("POST", billPath+"/people", "", map[string]string{"name": "Pat"}, 201), "id")
 	dish := field(call("POST", billPath+"/dishes", "", map[string]any{"name": "Tea", "unitPriceCents": 50}, 200), "id")
-	call("PATCH", edit+"/dishes/"+dish, "", map[string]int{"unitPriceCents": 60}, 200)
+	changed := call("PATCH", edit+"/dishes/"+dish, "", map[string]int{"unitPriceCents": 60}, 200)
+	if strings.Contains(changed.Body.String(), "editId") {
+		t.Fatal("guest received an undo ID")
+	}
+	var history struct {
+		RecentlyRemoved []store.RemovedDish
+		RecentEdits     []store.DishEdit
+	}
+	detail := call("GET", "/api/sessions/"+bill, owner, nil, 200)
+	if err := json.Unmarshal(detail.Body.Bytes(), &history); err != nil || len(history.RecentlyRemoved) != 1 || len(history.RecentEdits) != 1 {
+		t.Fatalf("missing owner recovery options for guest changes: %s", detail.Body)
+	}
+	if got := call("GET", billPath, "", nil, 200).Body.String(); strings.Contains(got, "recentlyRemoved") || strings.Contains(got, "recentEdits") {
+		t.Fatal("guest received owner history", got)
+	}
+	call("POST", billPath+"/dishes/restore", owner, map[string]string{"deletionId": history.RecentlyRemoved[0].DeletionID}, 404)
+	call("POST", billPath+"/dishes/undo-edit", owner, map[string]string{"editId": history.RecentEdits[0].EditID}, 404)
 	call("PATCH", edit+"/people/"+person, "", map[string]string{"name": "Sam"}, 200)
 	portion := map[string]any{"dishId": dish, "personId": person, "shares": 1}
 	call("PUT", edit+"/portions", "", portion, 200)
@@ -167,6 +183,8 @@ func TestTabGuest(t *testing.T) {
 	call("PATCH", path, owner, map[string]any{"revision": rev, "billIds": []string{first, second}}, 200)
 	call("GET", photo, "", nil, 404)
 	call("GET", billPath, "", nil, 404)
+	call("POST", billPath+"/dishes", "", map[string]any{"name": "Extra", "unitPriceCents": 200}, 404)
+	call("PATCH", edit+"/dishes/"+dish, "", map[string]int{"unitPriceCents": 70}, 404)
 	call("DELETE", edit+"/dishes/"+dish, "", nil, 404)
 	call("DELETE", edit+"/people/"+person, "", nil, 404)
 	call("PUT", edit+"/portions", "", portion, 404)

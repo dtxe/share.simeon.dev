@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"share/backend/internal/auth"
 	"share/backend/internal/store"
@@ -151,16 +152,28 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	removed, err := s.Store.RecentlyRemoved(r.Context(), id, userID)
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	edits, err := s.Store.RecentDishEdits(r.Context(), id, userID)
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
 	summary := sessionSummary(*sess)
 	if sess.ShareToken != nil {
 		url := s.Cfg.PublicBaseURL + "/s/" + *sess.ShareToken
 		summary.ShareURL = &url
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"session":  summary,
-		"people":   people,
-		"dishes":   dishes,
-		"portions": portions,
+		"session":         summary,
+		"people":          people,
+		"dishes":          dishes,
+		"portions":        portions,
+		"recentlyRemoved": removed,
+		"recentEdits":     edits,
 	})
 }
 
@@ -397,6 +410,33 @@ func (s *Server) handleDeleteDish(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+func (s *Server) handleRestoreDish(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		DeletionID uuid.UUID `json:"deletionId"`
+	}
+	billID, err := uuid.Parse(chi.URLParam(r, "id"))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&body) != nil || body.DeletionID == uuid.Nil || dec.Decode(new(any)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid restore request")
+		return
+	}
+	err = s.Store.RestoreDish(r.Context(), billID.String(), userID, body.DeletionID.String())
+	if errors.Is(err, store.ErrRestoreConflict) {
+		writeJSONError(w, http.StatusConflict, "This item can no longer be restored.")
+		return
+	}
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type updateDishBody struct {
 	Name           *string `json:"name"`
 	UnitPriceCents *int64  `json:"unitPriceCents"`
@@ -422,11 +462,43 @@ func (s *Server) handleUpdateDish(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "dish name must be 1-100 characters")
 		return
 	}
-	if err := s.Store.UpdateDish(r.Context(), chi.URLParam(r, "dishId"), userID, body.Name, body.UnitPriceCents); err != nil {
+	editID, err := s.Store.UpdateDish(r.Context(), chi.URLParam(r, "dishId"), userID, body.Name, body.UnitPriceCents)
+	if err != nil {
 		storeErrToStatus(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	if _, guest := store.Guest(r.Context()); guest {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"editId": editID})
+}
+
+func (s *Server) handleUndoDishEdit(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		EditID uuid.UUID `json:"editId"`
+	}
+	billID, err := uuid.Parse(chi.URLParam(r, "id"))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&body) != nil || body.EditID == uuid.Nil || dec.Decode(new(any)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid undo request")
+		return
+	}
+	err = s.Store.UndoDishEdit(r.Context(), billID.String(), userID, body.EditID.String())
+	if errors.Is(err, store.ErrEditConflict) {
+		writeJSONError(w, http.StatusConflict, "This edit can no longer be undone.")
+		return
+	}
+	if err != nil {
+		storeErrToStatus(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type upsertPortionBody struct {

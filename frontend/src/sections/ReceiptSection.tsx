@@ -53,6 +53,7 @@ export function ReceiptSection({
   onAddDish,
   onUpdateDish,
   onDeleteDish,
+  deleteDisabled,
   onDraftChange,
   initialDraft = EMPTY_ITEM_DRAFT,
   onDraftUpdate,
@@ -70,7 +71,8 @@ export function ReceiptSection({
   onUpload: (file: File) => Promise<void>
   onAddDish: (dish: { name: string; unitPriceCents: number }) => Promise<void>
   onUpdateDish: (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => Promise<void>
-  onDeleteDish: (dishId: string) => Promise<void>
+  onDeleteDish: (dishId: string, saved: Promise<boolean>) => Promise<void>
+  deleteDisabled?: boolean
   onDraftChange: (pending: boolean) => void
   initialDraft?: ItemDraft
   onDraftUpdate?: (draft: ItemDraft) => void
@@ -191,7 +193,7 @@ export function ReceiptSection({
           </>
         )}
         {dishes.map((d) => (
-          <DishEditorRow key={d.id} dish={d} onUpdate={(patch) => onUpdateDish(d.id, patch)} onDelete={() => onDeleteDish(d.id)} />
+          <DishEditorRow key={d.id} dish={d} onUpdate={(patch) => onUpdateDish(d.id, patch)} deleteDisabled={deleteDisabled} onDelete={(saved) => onDeleteDish(d.id, saved)} />
         ))}
         <AddDishRow onAdd={onAddDish} initialDraft={initialDraft} onDraftUpdate={onDraftUpdate} disabled={busy} onDraftChange={(pending) => {
           setHasDraft(pending)
@@ -223,45 +225,90 @@ function DishEditorRow({
   dish,
   onUpdate,
   onDelete,
+  deleteDisabled,
 }: {
   dish: Dish
   onUpdate: (patch: Partial<{ name: string; unitPriceCents: number }>) => Promise<void>
-  onDelete: () => Promise<void>
+  onDelete: (saved: Promise<boolean>) => Promise<void>
+  deleteDisabled?: boolean
 }) {
-  const [name, setName] = useState(dish.name)
-  const [priceDollars, setPriceDollars] = useState((dish.unitPriceCents / 100).toFixed(2))
+  const [editedName, setName] = useState<string>()
+  const [editedPrice, setPriceDollars] = useState<string>()
+  const name = editedName ?? dish.name
+  const priceDollars = editedPrice ?? (dish.unitPriceCents / 100).toFixed(2)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const pending = useRef<Promise<boolean> | null>(null)
 
+  // Moving from an input to the trash button fires blur before click. Share
+  // that save with the delete handler so a failed edit never removes the row.
   function commit() {
-    const patch: Partial<{ name: string; unitPriceCents: number }> = {}
+    if (pending.current) return pending.current
+    if (editedName == null && editedPrice == null) return Promise.resolve(true)
     const trimmedName = name.trim()
-    if (trimmedName && trimmedName !== dish.name) patch.name = trimmedName
-    const cents = Math.round(parseFloat(priceDollars || '0') * 100) || 0
-    if (cents !== dish.unitPriceCents) patch.unitPriceCents = cents
-    if (Object.keys(patch).length > 0) void onUpdate(patch)
+    const cents = parseMoney(priceDollars)
+    if (!trimmedName || cents == null || Math.abs(cents) > 10_000_000) {
+      setError('Enter a name and a valid price.')
+      return Promise.resolve(false)
+    }
+    setError('')
+    const patch: Partial<{ name: string; unitPriceCents: number }> = {}
+    if (editedName != null && trimmedName !== dish.name) patch.name = trimmedName
+    if (editedPrice != null && cents !== dish.unitPriceCents) patch.unitPriceCents = cents
+    if (!Object.keys(patch).length) {
+      setName(undefined)
+      setPriceDollars(undefined)
+      return Promise.resolve(true)
+    }
+    setSaving(true)
+    pending.current = onUpdate(patch).then(() => {
+      setName(undefined)
+      setPriceDollars(undefined)
+      return true
+    }, () => {
+      setError('Could not save this item. Check your changes and try again.')
+      return false
+    }).finally(() => {
+      pending.current = null
+      setSaving(false)
+    })
+    return pending.current
   }
 
   return (
-    <div className="flex items-center gap-2 p-3">
+    <div className="flex flex-wrap items-center gap-2 p-3">
       <input
+        data-item-name
         value={name}
-        onChange={(e) => setName(e.target.value)}
-        onBlur={commit}
+        onChange={(e) => { setError(''); setName(e.target.value) }}
+        readOnly={saving}
+        onBlur={() => { if (!error) void commit() }}
         placeholder="Item name"
         aria-label={`Name for ${dish.name}`}
         className="min-w-0 flex-1 border-none bg-transparent focus:outline-none"
       />
       <input
         value={priceDollars}
-        onChange={(e) => setPriceDollars(e.target.value)}
-        onBlur={commit}
+        onChange={(e) => { setError(''); setPriceDollars(e.target.value) }}
+        readOnly={saving}
+        onBlur={() => { if (!error) void commit() }}
         inputMode="decimal"
         aria-label={`Price for ${dish.name}`}
         placeholder="0.00"
         className="w-20 rounded border border-border bg-surface px-2 py-1 text-right font-receipt"
       />
-      <button type="button" onClick={() => void onDelete()} aria-label={`Remove ${dish.name}`} className="text-foreground-subtle">
+      <button type="button" disabled={deleteDisabled || !!error} onClick={() => void onDelete(commit())} aria-label={`Remove ${dish.name}`} className="-mr-2 inline-flex min-h-11 w-10 items-center justify-center text-foreground-subtle disabled:opacity-40">
         <Trash2 size={16} />
       </button>
+      {error && <div className="w-full text-xs">
+        <p role="alert" className="text-danger">{error}</p>
+        <Button size="sm" variant="ghost" onClick={() => void commit()}>Retry</Button>
+        <Button size="sm" variant="ghost" onClick={() => {
+          setName(undefined)
+          setPriceDollars(undefined)
+          setError('')
+        }}>Discard edit</Button>
+      </div>}
     </div>
   )
 }
@@ -318,7 +365,7 @@ function AddDishRow({ onAdd, onDraftChange, initialDraft, onDraftUpdate, disable
       <div className="flex gap-2">
         <label className="min-w-0 flex-1 text-xs text-foreground-muted">
           Item name
-          <input ref={nameRef} autoFocus={initialDraft.focus} value={name} readOnly={submitting || disabled} maxLength={200}
+          <input data-item-name ref={nameRef} autoFocus={initialDraft.focus} value={name} readOnly={submitting || disabled} maxLength={200}
             onChange={(e) => updateDraft({ name: e.target.value, priceDollars })} placeholder="e.g. Dumplings"
             className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2 text-sm text-foreground" />
         </label>

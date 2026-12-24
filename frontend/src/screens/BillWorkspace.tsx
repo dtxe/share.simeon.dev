@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams, useLocation, useSearch } from 'wouter'
 import { Plus } from 'lucide-react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { DishHistory, UndoNotice } from '../components/DishUndo'
+import { useDishUndo } from '../hooks/useDishUndo'
 import { AppHeader } from '../components/AppHeader'
 import { useMe } from '../auth/useMe'
 import { NotAuthorized } from '../components/NotAuthorized'
@@ -13,7 +15,7 @@ import { PeopleSection } from '../sections/PeopleSection'
 import { TotalPaidSection } from '../sections/TotalPaidSection'
 import { AssignSection } from '../sections/AssignSection'
 import { useEnsureSession } from '../hooks/useEnsureSession'
-import { ApiError, api, guestApi, isAuthError, type GuestTabDetail, type Person, type Dish, type Portion, type SessionDetail } from '../lib/api'
+import { ApiError, api, guestApi, isAuthError, type GuestTabDetail, type Person, type Dish, type Portion, type SessionDetail, type DishChange } from '../lib/api'
 import { unassignedDishIds, formatCents } from '../lib/split'
 import { toUploadableImage } from '../lib/image'
 import { EMPTY_ITEM_DRAFT, type ItemDraft } from '../lib/itemDraft'
@@ -66,7 +68,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const context = readTabContext(useSearch())
-  const { data: contextTab, isFetching: refreshingTab } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !guest && !!context.tabId && !!routeId })
+  const { data: contextTab, isFetching: refreshingTab, isRefetchError: tabRefreshFailed } = useQuery({ queryKey: ['tabs', context.tabId], queryFn: () => api.getTab(context.tabId!), enabled: !guest && !!context.tabId && !!routeId })
   const returnTab = guest?.tab ?? (contextTab?.bills.some(bill => bill.id === routeId) ? contextTab : null)
   const ensure = useEnsureSession(routeId, editor.createSession)
   const [writeCount, setWriteCount] = useState(0)
@@ -94,7 +96,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     }
   }
 
-  const { data, error, isLoading, isFetching } = useQuery({
+  const { data, error, isLoading, isFetching, isRefetchError, isPaused } = useQuery({
     queryKey: ['session', routeId],
     queryFn: () => editor.getSession(routeId!),
     enabled: !!routeId,
@@ -119,6 +121,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
       qc.invalidateQueries({ queryKey: ['session', id] }),
       qc.invalidateQueries({ queryKey: ['breakdown', id] }),
       qc.invalidateQueries({ queryKey: ['tabs'] }),
+      qc.invalidateQueries({ queryKey: ['myBills'] }),
     ])
   }
 
@@ -131,6 +134,36 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
 
   const displayedReceiptFlow = routeId ? receiptFlow : newReceiptFlow
   const receiptBusy = displayedReceiptFlow.stage === 'uploading' || displayedReceiptFlow.stage === 'parsing'
+
+  const refreshFailed = isRefetchError || tabRefreshFailed || (isPaused && !!data)
+  const undoBlocked = receiptBusy || pendingPortions > 0 || refreshFailed
+  const undo = useDishUndo(routeId, guest ? undefined : data, undoBlocked, write, invalidate, editor)
+  const fields = useRef<HTMLFieldSetElement>(null)
+  const focusIndex = useRef<number | null>(null)
+
+  // Only move focus for keyboard activation, and only if the user hasn't
+  // moved elsewhere while the bill was saving. Touch must not open the IME.
+  function rememberFocus(index = -1) {
+    if (document.activeElement?.matches('button:focus-visible')) focusIndex.current = index
+  }
+  useEffect(() => {
+    if (undo.pending || focusIndex.current === null) return
+    const index = focusIndex.current
+    focusIndex.current = null
+    if (document.activeElement !== document.body || !fields.current) return
+    const names = fields.current.querySelectorAll<HTMLInputElement>('[data-item-name]')
+    const target = names[index] ?? names[names.length - 1]
+    if (target && !target.closest('[hidden]')) target.focus()
+    else fields.current.querySelector('button')?.focus()
+  }, [undo.pending])
+
+  const undoControls = {
+    disabled: undoBlocked || undo.pending || writeCount > 0,
+    onUndo: (item: DishChange) => {
+      rememberFocus(dishes.findIndex(d => d.id === item.dishId))
+      undo.apply(item)
+    },
+  }
 
   // --- section open/collapse orchestration ---
   const [open, setOpen] = useState<Record<SectionId, boolean>>({
@@ -205,6 +238,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
 
   // --- mutations ---
   const uploadReceipt = async (file: File) => {
+    if (undo.pending) return
     const currentKey = routeId ?? 'new'
     let id: string | null = null
     let phase: 'upload' | 'extract' = 'upload'
@@ -249,12 +283,12 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
     openCreatedBill(id, true)
   })
   const updateDish = (dishId: string, patch: Partial<{ name: string; unitPriceCents: number }>) => write(async () => {
-    await editor.updateDish(dishId, patch)
-    if (routeId) await invalidate(routeId)
-  })
-  const deleteDish = (dishId: string) => write(async () => {
-    await editor.deleteDish(dishId)
-    if (routeId) await invalidate(routeId)
+    const result = await editor.updateDish(dishId, patch)
+    if (routeId) {
+      await invalidate(routeId)
+      if (qc.getQueryState(['session', routeId])?.status === 'error') throw new Error('Could not refresh item')
+      if (result?.editId) undo.editSaved(result.editId)
+    }
   })
 
   const addPeopleMany = (names: string[]): Promise<string[]> => write(async () => {
@@ -352,7 +386,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   const assignedCount = dishes.length - unassigned.length
   const saving = writeCount > 0 || pendingPortions > 0 || isFetching || refreshingTab
   const canAssign = complete.receipt && complete.people
-  const actionBlocked = billName !== null || receiptBusy || receiptHasDraft || totalHasDraft || saving
+  const actionBlocked = refreshFailed || billName !== null || receiptBusy || receiptHasDraft || totalHasDraft || saving
   const actionStatus = isLoading ? 'Loading…'
     : saving && !returnTab && !receiptBusy ? 'Saving changes…'
     : billName !== null ? 'Editing name'
@@ -364,7 +398,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
   const returnedIssueResolved = !actionBlocked && !!sourceBill && canAssign && complete.total && complete.assign && sourceBill.allocationGapCents === 0
 
   return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-28">
+    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-4 pb-48">
       {!guest && <AppHeader />}
 
       {returnTab && (
@@ -384,7 +418,7 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
       </form>}
 
       {guest && !routeId && <p className="text-sm text-foreground-muted">New bills are saved to this Tab. Anyone with a Tab link can see the receipt photo.</p>}
-      <fieldset disabled={receiptBusy || billName !== null || (!!guest && isLoading)} className="flex min-w-0 flex-col gap-4">
+      <fieldset ref={fields} disabled={receiptBusy || undo.pending || billName !== null || (!!guest && isLoading)} className="flex min-w-0 flex-col gap-4">
       <Section
         title="Receipt & items"
         open={open.receipt}
@@ -405,7 +439,11 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
           onUpload={uploadReceipt}
           onAddDish={addDish}
           onUpdateDish={updateDish}
-          onDeleteDish={deleteDish}
+          onDeleteDish={(id, saved) => {
+            rememberFocus(dishes.findIndex(d => d.id === id))
+            return undo.remove(id, saved)
+          }}
+          deleteDisabled={undoBlocked}
           onDraftChange={setReceiptHasDraft}
           initialDraft={initialDraft}
           onDraftUpdate={recordDraft}
@@ -414,6 +452,8 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
             setOpen((prev) => ({ ...prev, receipt: false, people: true }))
           }}
         />
+        <DishHistory kind="edits" items={undo.edits} {...undoControls} />
+        <DishHistory kind="removals" items={undo.items} {...undoControls} />
       </Section>
 
       <Section
@@ -463,22 +503,38 @@ export default function BillWorkspace({ guest }: { guest?: { token: string; tab:
         </Section>
       )}
       </fieldset>
-      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md items-center justify-between gap-2 border-t border-border bg-background p-4">
-        <span id="bill-status" role="status" className="font-receipt text-xs text-foreground-muted">
-          {actionStatus}
-          {!returnTab && !canAssign && !actionBlocked && (
-            <span className="sr-only"> {complete.receipt ? 'Add people to review.' : 'Add an item to review.'}</span>
-          )}
-        </span>
-        {returnTab ? (
-          <Button aria-describedby="bill-status" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={actionBlocked} onClick={() => navigate(guest ? '/' : `/tab/${returnTab.id}`)}>
-            {saving ? 'Saving changes…' : 'Back to Tab'}
-          </Button>
+      <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
+        <span className="sr-only" aria-live="polite">{undo.announcement}</span>
+        {refreshFailed ? (
+          <div role="alert" className="flex items-center justify-between gap-2 text-xs text-danger">
+            Could not refresh the bill.
+            <Button variant="secondary" disabled={saving} onClick={() => routeId && void invalidate(routeId)}>Retry</Button>
+          </div>
         ) : (
-          <Button aria-describedby="bill-status" disabled={actionBlocked || !canAssign} onClick={goToSettle}>
-            {canAssign && (!complete.assign || !complete.total) ? 'Preview incomplete' : 'Review split'}
-          </Button>
+          <>
+            {undo.error && <div role="alert" className="flex items-center gap-2 text-xs text-danger">
+              {undo.error}<Button variant="ghost" size="sm" onClick={undo.clearError}>Dismiss</Button>
+            </div>}
+            {undo.notice && <UndoNotice key={undo.noticeId} item={undo.notice} onDismiss={undo.dismiss} {...undoControls} />}
+          </>
         )}
+        <div className="flex items-center justify-between gap-2">
+          <span id="bill-status" role="status" className="font-receipt text-xs text-foreground-muted">
+            {actionStatus}
+            {!returnTab && !canAssign && !actionBlocked && (
+              <span className="sr-only"> {complete.receipt ? 'Add people to review.' : 'Add an item to review.'}</span>
+            )}
+          </span>
+          {returnTab ? (
+            <Button aria-describedby="bill-status" variant={returnedIssueResolved ? 'primary' : 'secondary'} disabled={actionBlocked} onClick={() => navigate(guest ? '/' : `/tab/${returnTab.id}`)}>
+              {saving ? 'Saving changes…' : 'Back to Tab'}
+            </Button>
+          ) : (
+            <Button aria-describedby="bill-status" disabled={actionBlocked || !canAssign} onClick={goToSettle}>
+              {canAssign && (!complete.assign || !complete.total) ? 'Preview incomplete' : 'Review split'}
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   )
