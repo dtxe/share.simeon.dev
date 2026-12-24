@@ -79,6 +79,28 @@ On subsequent deployments, the previous image manifest is saved as
 files support **manual** recovery after checking migration compatibility; they
 are not a database backup. The first deployment has no previous manifest.
 
+## VPS8 startup after reboot
+
+The existing `share-app.service` runs in `/srv/share-app`. After the first full
+deployment, install its systemd drop-in so boot uses the same image manifest
+as manual deployments. Without it, an old `:latest` backend may not recognize
+the current database migration. Shutdown uses `stop` rather than `down` to
+preserve container logs. Reinstall the drop-in if it changes.
+
+```sh
+cd /srv/share-app
+docker compose -p share -f docker-compose.yml -f .git/share-deploy-images.json config --images
+# Confirm all three app images have git-<sha> tags and are loaded locally.
+sudo install -D -m 0644 docker/share-app.service.d/deployed-images.conf \
+  /etc/systemd/system/share-app.service.d/deployed-images.conf
+sudo systemctl daemon-reload
+sudo systemd-analyze verify share-app.service
+systemctl show share-app.service -p ExecStart -p ExecStop --no-pager
+```
+
+Reloading systemd does not restart the live stack. Startup waits for healthy
+services and fails rather than building or pulling missing images.
+
 ## Testing the wrapper without production access
 
 ```sh
