@@ -95,29 +95,25 @@ func NewRouter(s *Server) http.Handler {
 		api.Post("/tabs/{id}/share", s.handleTabShare)
 		api.Post("/tabs/{id}/share/rotate", s.handleTabShare)
 		api.Delete("/tabs/{id}/share", s.handleTabShare)
-		api.Get("/sessions/{id}", s.handleGetSession)
-		api.Patch("/sessions/{id}", s.handleUpdateSession)
+		api.Post("/tabs/{id}/edit-link", s.handleTabEditLink)
+		api.Post("/tabs/{id}/edit-link/rotate", s.handleTabEditLink)
+		api.Delete("/tabs/{id}/edit-link", s.handleTabEditLink)
+		s.billEditorRoutes(api)
 		api.Delete("/sessions/{id}", s.handleDeleteSession)
 		api.Get("/sessions/{id}/breakdown", s.handleBreakdown)
 		api.Post("/sessions/{id}/share", s.handleCreateShare)
 		api.Post("/sessions/{id}/share/rotate", s.handleRotateShare)
 		api.Delete("/sessions/{id}/share", s.handleRevokeShare)
-
-		api.Post("/sessions/{id}/people", s.handleAddPerson)
-		api.Patch("/people/{personId}", s.handleRenamePerson)
-		api.Delete("/people/{personId}", s.handleDeletePerson)
-
 		api.Post("/sessions/{id}/dishes/bulk", s.handleReplaceDishes)
-		api.Post("/sessions/{id}/dishes", s.handleAddDish)
-		api.Patch("/dishes/{dishId}", s.handleUpdateDish)
-		api.Delete("/dishes/{dishId}", s.handleDeleteDish)
+	})
 
-		api.Put("/portions", s.handleUpsertPortion)
-
-		api.Post("/sessions/{id}/receipt", s.handleUploadReceipt)
-		api.Get("/sessions/{id}/receipt", s.handleGetReceipt)
-		api.Head("/sessions/{id}/receipt", s.handleGetReceipt)
-		api.Post("/sessions/{id}/extract", s.handleExtract)
+	r.Route("/api/tab-edit/{editToken}", func(guest chi.Router) {
+		guest.Use(requireSameOrigin(s.Cfg), s.globalRateLimit, s.identifyTabGuest)
+		guest.Get("/", s.handleTabGet)
+		guest.Patch("/", s.handleTabPatch)
+		guest.Put("/people", s.handleTabPeople)
+		guest.Post("/sessions", s.handleGuestAddBill)
+		s.billEditorRoutes(guest)
 	})
 
 	r.With(s.globalRateLimit).Get("/api/tab-view/{token}", s.handleTabPublic)
@@ -192,4 +188,22 @@ func cors(cfg *config.Config) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// Both mounts allow editing. Bill deletion, bulk replacement and share
+// management remain exclusively on the authenticated owner mount.
+func (s *Server) billEditorRoutes(api chi.Router) {
+	api.Get("/sessions/{id}", s.handleGetSession)
+	api.Patch("/sessions/{id}", s.handleUpdateSession)
+	api.Post("/sessions/{id}/people", s.handleAddPerson)
+	api.Patch("/people/{personId}", s.handleRenamePerson)
+	api.Delete("/people/{personId}", s.handleDeletePerson)
+	api.Post("/sessions/{id}/dishes", s.handleAddDish)
+	api.Patch("/dishes/{dishId}", s.handleUpdateDish)
+	api.Delete("/dishes/{dishId}", s.handleDeleteDish)
+	api.Put("/portions", s.handleUpsertPortion)
+	api.Post("/sessions/{id}/receipt", s.handleUploadReceipt)
+	api.Get("/sessions/{id}/receipt", s.handleGetReceipt)
+	api.Head("/sessions/{id}/receipt", s.handleGetReceipt)
+	api.Post("/sessions/{id}/extract", s.handleExtract)
 }

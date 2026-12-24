@@ -16,6 +16,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 	"share/backend/internal/split"
+	"share/backend/internal/store"
 )
 
 var errTabConflict = errors.New("stale tab revision")
@@ -75,6 +76,7 @@ type tabDetail struct {
 	Created     time.Time       `json:"createdAt"`
 	Updated     time.Time       `json:"updatedAt"`
 	ShareExists bool            `json:"shareLinkExists"`
+	EditURL     *string         `json:"editUrl,omitempty"`
 	ShareURL    *string         `json:"shareUrl"`
 	Bills       []tabBill       `json:"bills"`
 	People      []tabPerson     `json:"people"`
@@ -98,12 +100,19 @@ func tabNameKey(s string) string {
 func tabSnapshot(ctx context.Context, tx pgx.Tx, id, owner, baseURL string) (*tabDetail, error) {
 	d := &tabDetail{Bills: []tabBill{}, People: []tabPerson{}, BillPeople: []tabBillPerson{}, Suggestions: []tabSuggestion{}}
 	var version int64
-	var token *string
-	err := tx.QueryRow(ctx, `SELECT id::text,title,notes,version,created_at,updated_at,share_token,view_token_hash IS NOT NULL FROM tabs WHERE id=$1 AND ($2='' OR owner_user_id::text=$2)`, id, owner).Scan(&d.ID, &d.Title, &d.Notes, &version, &d.Created, &d.Updated, &token, &d.ShareExists)
+	var token, editToken *string
+	err := tx.QueryRow(ctx, `SELECT id::text,title,notes,version,created_at,updated_at,share_token,view_token_hash IS NOT NULL,edit_token FROM tabs WHERE id=$1 AND ($2='' OR owner_user_id::text=$2) AND ($3::text IS NULL OR edit_token=$3)`, id, owner, store.GuestToken(ctx)).Scan(&d.ID, &d.Title, &d.Notes, &version, &d.Created, &d.Updated, &token, &d.ShareExists, &editToken)
 	if err != nil {
 		return nil, err
 	}
-	if token != nil && owner != "" {
+	if _, guest := store.Guest(ctx); guest || owner == "" {
+		token, editToken, d.ShareExists = nil, nil, false
+	}
+	if editToken != nil {
+		u := baseURL + "/edit/" + *editToken
+		d.EditURL = &u
+	}
+	if token != nil {
 		u := baseURL + "/t/" + *token
 		d.ShareURL = &u
 	}

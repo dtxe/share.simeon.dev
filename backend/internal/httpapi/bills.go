@@ -34,19 +34,26 @@ func requireUser(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return userID, true
 }
 
+func (s *Server) allowCreateSession(w http.ResponseWriter, r *http.Request) bool {
+	ip := auth.ClientIP(r, s.Cfg.TrustedProxy, s.Cfg.RealIPHeader)
+	if s.Cfg.RateLimitsEnabled {
+		if allowed, err := s.RL.AllowCreateSessionPerIP(r.Context(), ip); err == nil && !allowed {
+			writeJSONError(w, http.StatusTooManyRequests, "too many requests")
+			return false
+		}
+	}
+
+	return true
+}
+
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUser(w, r)
 	if !ok {
 		return
 	}
-	ip := auth.ClientIP(r, s.Cfg.TrustedProxy, s.Cfg.RealIPHeader)
-	if s.Cfg.RateLimitsEnabled {
-		if allowed, err := s.RL.AllowCreateSessionPerIP(r.Context(), ip); err == nil && !allowed {
-			writeJSONError(w, http.StatusTooManyRequests, "too many requests")
-			return
-		}
+	if !s.allowCreateSession(w, r) {
+		return
 	}
-
 	sess, err := s.Store.CreateSession(r.Context(), userID)
 	if err != nil {
 		storeErrToStatus(w, err)
@@ -106,7 +113,7 @@ func (s *Server) handleListMyBills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -133,6 +140,17 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, guest := store.Guest(r.Context()); guest {
+		writeJSON(w, 200, map[string]any{
+			"session": map[string]any{
+				"id": sess.ID, "title": sess.Title, "restaurantName": sess.RestaurantName,
+				"subtotalCents": sess.SubtotalCents, "totalPaidCents": sess.TotalPaidCents,
+				"hasReceipt": sess.ReceiptImagePath != nil,
+			},
+			"people": people, "dishes": dishes, "portions": portions,
+		})
+		return
+	}
 	summary := sessionSummary(*sess)
 	if sess.ShareToken != nil {
 		url := s.Cfg.PublicBaseURL + "/s/" + *sess.ShareToken
@@ -170,7 +188,7 @@ func normalizeNotes(notes *string) (*string, bool) {
 }
 
 func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -181,6 +199,10 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if _, guest := store.Guest(r.Context()); guest && body.Notes != nil {
+		writeJSONError(w, 400, "bill notes are owner-only")
 		return
 	}
 	var notesOK bool
@@ -216,7 +238,7 @@ type addPersonBody struct {
 }
 
 func (s *Server) handleAddPerson(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -239,7 +261,7 @@ func (s *Server) handleAddPerson(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeletePerson(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -255,7 +277,7 @@ type renamePersonBody struct {
 }
 
 func (s *Server) handleRenamePerson(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -330,7 +352,7 @@ func (s *Server) handleReplaceDishes(w http.ResponseWriter, r *http.Request) {
 // its portions — unlike handleReplaceDishes (bulk, reserved for /extract),
 // this is what the item editor uses for manual add-a-row.
 func (s *Server) handleAddDish(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -364,7 +386,7 @@ func (s *Server) handleAddDish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteDish(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -381,7 +403,7 @@ type updateDishBody struct {
 }
 
 func (s *Server) handleUpdateDish(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
@@ -414,7 +436,7 @@ type upsertPortionBody struct {
 }
 
 func (s *Server) handleUpsertPortion(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireUser(w, r)
+	userID, ok := requireBillEditor(w, r)
 	if !ok {
 		return
 	}
