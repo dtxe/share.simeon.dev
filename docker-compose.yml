@@ -114,6 +114,8 @@ services:
     command: ["preflight"]
 
   frontend:
+    environment:
+      AGENT_ENABLED: ${AGENT_ENABLED:-false}
     build:
       context: .
       dockerfile: docker/frontend.Dockerfile

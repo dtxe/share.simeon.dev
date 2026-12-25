@@ -96,7 +96,8 @@ var errAgentAccess = agentError(401, "access_unavailable", "Open the Tab or acco
 
 func (s *Server) openAgentTab(ctx context.Context, body []byte) (any, error) {
 	var in struct {
-		EditURL string `json:"editUrl"`
+		EditURL      string `json:"editUrl"`
+		IncludeGuide bool   `json:"includeGuide"`
 	}
 	if err := agentDecode(body, &in); err != nil {
 		return nil, err
@@ -135,11 +136,17 @@ func (s *Server) openAgentTab(ctx context.Context, body []byte) (any, error) {
 		return nil, errors.New("missing tab summary")
 	}
 	s.agents.issue(a, snapshot)
+	if in.IncludeGuide {
+		snapshot["guide"] = s.agentInstructions()
+	}
 	return snapshot, nil
 }
 
 func (s *Server) openAgentAccount(ctx context.Context, token string, body []byte) (any, error) {
-	if err := agentDecode(body, &struct{}{}); err != nil {
+	var in struct {
+		IncludeGuide bool `json:"includeGuide"`
+	}
+	if err := agentDecode(body, &in); err != nil {
 		return nil, err
 	}
 	t, err := s.Store.AuthenticateAgentToken(ctx, token)
@@ -152,6 +159,9 @@ func (s *Server) openAgentAccount(ctx context.Context, token string, body []byte
 	a := agentAccess{OwnerID: t.UserID, TokenID: t.ID, Binding: agentBinding(t.ID), Access: t.Access, AllowDelete: t.AllowDelete, deadline: t.ExpiresAt}
 	result := map[string]any{"access": t.Access, "allowDelete": t.AllowDelete}
 	s.agents.issue(a, result)
+	if in.IncludeGuide {
+		result["guide"] = s.agentInstructions()
+	}
 	return result, nil
 }
 

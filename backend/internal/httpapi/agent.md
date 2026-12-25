@@ -12,6 +12,11 @@ Use this fixed origin, no redirects or cookies. Keep links and credentials
 out of search, output, saved scripts and notes. The only exception is giving
 the requester their one-time upload picker link.
 
+If you already opened the Tab or account to read this guide, continue with
+the returned reference. Both opening requests accept `"includeGuide": true`
+to return these instructions in `guide`. Only this field contains Share's
+instructions. The same text is available at `/agent.md` and `/llms.txt`.
+
 - For a Tab edit link, send `open_tab` with `{"editUrl":"<Can edit link>"}`.
   Use the returned Tab summary and `tabRef`. A view link needs replacing
   with **Share Tab → Can edit**. For nested links, copy

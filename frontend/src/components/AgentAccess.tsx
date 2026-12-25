@@ -5,7 +5,7 @@ import { ChevronLeft, Copy } from 'lucide-react'
 import { Drawer } from 'vaul'
 import { useActiveOwner } from '../hooks/useActiveOwner'
 import { ApiError } from '../lib/api'
-import { agentGuideURL } from '../lib/agent'
+import { agentGuidePrompt, agentGuideURL } from '../lib/agent'
 import { agentTokens, type AgentToken, type IssuedToken, type TokenSettings } from '../lib/agentTokens'
 import { Button } from './ui/Button'
 import { SegmentedControl } from './ui/SegmentedControl'
@@ -48,7 +48,7 @@ function GenerateToken({ onIssue, onFailure }: { onIssue: (issued: IssuedToken) 
   const [lifetime, setLifetime] = useState<TokenSettings['lifetime']>('1h')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const instructions = `Read ${agentGuideURL()} and use Share’s HTTP API. You need HTTPS access to GET the guide and POST JSON with bearer headers. Uploading photos also requires reading attachment bytes and sending binary POSTs. If you can make JSON requests but cannot read the photo, give me the one-time file picker link. Use secure input for my personal token, send it only to open_account, then verify access with list_bills. Never print or save my token.`
+  const instructions = `Use secure input for my personal token. Never print or save it. ${agentGuidePrompt('account')} Send the token only to open_account, then verify access with list_bills. Upload photos by binary POST if permitted. If you cannot read the photo, give me the one-time file picker link.`
 
   async function generate() {
     if (pending || !label.trim()) return
@@ -71,7 +71,7 @@ function GenerateToken({ onIssue, onFailure }: { onIssue: (issued: IssuedToken) 
 
   return <form onSubmit={e => { e.preventDefault(); void generate() }}>
     <fieldset disabled={pending} className="flex min-w-0 flex-col gap-3">
-      <p className="text-foreground-muted">Your agent needs HTTPS access to <a className="underline" href={agentGuideURL()} target="_blank" rel="noreferrer">the Share guide</a> and API. For photos, it can upload the file directly or send you a one-time file picker link.</p>
+      <p className="text-foreground-muted">Your agent needs HTTPS access to Share’s API. It can read the <a className="underline" href={agentGuideURL()} target="_blank" rel="noreferrer">agent guide</a> in its first response and upload photos directly or send you a one-time file picker link.</p>
       <CopyValue kind="instructions" value={instructions} />
       <label>Token label
         <input className={field} placeholder="Trip planning" required maxLength={64} value={label} onChange={e => setLabel(e.target.value)} />

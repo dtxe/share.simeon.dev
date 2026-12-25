@@ -101,16 +101,31 @@ var agentOperations = map[string]agentOperation{
 	"begin_receipt_upload": {write: true, receipt: true}, "attach_receipt": {write: true, receipt: true}, "scan_receipt": {write: true, receipt: true},
 }
 
+func (s *Server) agentInstructions() string {
+	return strings.ReplaceAll(agentGuide, "https://share.simeon.dev", strings.TrimRight(s.Cfg.PublicBaseURL, "/"))
+}
+
 func (s *Server) agentRoutes(r chi.Router) {
-	r.Get("/agent.md", func(w http.ResponseWriter, r *http.Request) {
+	guide := s.agentInstructions()
+	serveGuide := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !s.Cfg.AgentEnabled {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		_, _ = io.WriteString(w, strings.ReplaceAll(agentGuide, "https://share.simeon.dev", strings.TrimRight(s.Cfg.PublicBaseURL, "/")))
-	})
+		contentType := "text/markdown"
+		if r.URL.Path == "/llms.txt" {
+			contentType = "text/plain"
+		}
+		w.Header().Set("Content-Type", contentType+"; charset=utf-8")
+		if r.Method != http.MethodHead {
+			_, _ = io.WriteString(w, guide)
+		}
+	}
+	for _, path := range []string{"/agent.md", "/llms.txt"} {
+		r.Get(path, serveGuide)
+		r.Head(path, serveGuide)
+	}
 	r.Route("/api/agent/v1", func(ar chi.Router) {
 		ar.Post("/{operation}", s.handleAgent)
 	})

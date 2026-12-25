@@ -57,6 +57,15 @@ function isExtractRefused(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 429 || err.status === 503)
 }
 
+function HomeAgentGuide() {
+  const { data } = useMe()
+  if (!data?.agentEnabled) return null
+  return <footer className="text-center">
+    <a className="inline-flex min-h-11 items-center text-sm text-foreground-muted underline underline-offset-4 hover:text-foreground"
+      href="/agent.md" target="_blank" rel="noreferrer">Agent guide</a>
+  </footer>
+}
+
 function HomeTabShortcut({ blocked }: { blocked: boolean }) {
   const { data } = useMe()
   const [, navigate] = useLocation()
@@ -568,6 +577,7 @@ export default function BillWorkspace({ guest, newTabId }: { newTabId?: string; 
         </Section>
       )}
       </fieldset>
+      {!guest && !routeId && !newTabId && <HomeAgentGuide />}
       <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-md flex-col gap-2 border-t border-border bg-background p-4">
         <span className="sr-only" aria-live="polite">{undo.announcement}</span>
         {refreshFailed ? (

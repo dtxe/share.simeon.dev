@@ -1,7 +1,7 @@
 # Direct HTTP access to Share receipts and Tabs
 
-**Implemented behind `AGENT_ENABLED` (off by default).** The full flow requires permission to read attachment bytes,
-fetch a guide and POST JSON and binary data over HTTPS with bearer headers.
+**Implemented behind `AGENT_ENABLED` (off by default).** The full flow requires permission to read attachment bytes
+and POST JSON and binary data over HTTPS with bearer headers.
 No connector, MCP server, plugin install or client SDK is required. Keep the browser
 editor available throughout. The host compatibility assessment below is based on published documentation.
 Live provider tests remain on the rollout checklist.
@@ -9,24 +9,24 @@ Live provider tests remain on the rollout checklist.
 ## Starting from chat
 
 Under **Share Tab → Can edit**, offer **Copy for an agent** alongside the
-existing **Copy link**. Copy a short prompt with the public instructions
-URL, the existing edit link and a place to specify the split.
+existing **Copy link**. The prompt gives the exact first JSON request,
+includes the edit link once and leaves room for the split instructions.
+For example, the user might add “Split lunch evenly between Jo and Sam.”
 
-> Read https://share.simeon.dev/agent.md and use Share’s HTTP API to add
-> the attached receipts to this Tab. Split lunch evenly between Jo and
-> Sam. Edit link [the Tab’s Can edit link]
+Both opening operations accept `"includeGuide":true` and return the full
+[agent guide](../../backend/internal/httpapi/agent.md) in `guide` when
+requested. Both copy actions use this option so an agent can start with a
+single authorized POST, even when its browser cannot read the guide.
+Keep the guide separate from user-supplied titles, notes and receipt text.
 
-Serve the [agent guide](../../backend/internal/httpapi/agent.md) at `GET /agent.md` as static
-Markdown, with no JavaScript, authentication, session creation or user
-data. Publish it with the endpoints, including the operation reference.
-Render the guide for the configured public origin when serving it, including
-the example code, picker, browser URL and copy text. The embedded guide shows
-production. Staging must use its own origin throughout. Serve it via Caddy
-with an exact match before the SPA fallback. Return Markdown when enabled and a real
-404 when disabled. Gate the copy actions and discovery links together.
-Link to the guide in the guest editor and share drawer. A plain pasted edit URL should still
-work through the browser. Automatic discovery of a sibling Markdown file
-is not guaranteed, so include the guide URL in **Copy for an agent**.
+Serve the same instructions at `/agent.md` as Markdown and `/llms.txt` as
+plain text. Both support GET and HEAD without redirects, authentication,
+cookies or JavaScript. Substitute the configured public origin throughout.
+Caddy handles both exact paths before the app fallback. The initial HTML
+and HTTP Link header point to the guide, including on edit links. The
+noscript message names the API and both opening operations. Link to the
+guide on the landing page, in the guest editor and in the share drawer.
+With agent access disabled, omit discovery and return 404 for both guides.
 
 | Starting point | First request | Scope |
 | --- | --- | --- |
@@ -270,7 +270,7 @@ below. **Manage** adds the shared writes and owner operations below.
 
 | Owner-only operation | Inputs and behavior |
 | --- | --- |
-| `open_account` | Accept the personal bearer token once and return an account reference, permissions, expiry and upload options |
+| `open_account` | Accept the personal bearer token once and return an account reference, permissions, expiry, upload options and the guide if requested |
 | `list_bills` | Page through owned bills, including standalone bills. Filter by title or merchant, date range, receipt presence or Tab. Return IDs, dates, totals, readiness, receipt presence and Tab memberships |
 | `list_tabs` | Page through owned Tabs with optional title search. Return IDs, titles, bill counts and revisions |
 | `create_tab` | Create a private Tab from a title and 1–50 distinct owned bill IDs. Return the new Tab, revision and pending people |
@@ -309,7 +309,7 @@ independent of pagination. Never silently truncate a roster.
 
 | Operation | Inputs | Result or effect |
 | --- | --- | --- |
-| `open_tab` | `editUrl` | Reference, expiry, Tab summary and upload options |
+| `open_tab` | `editUrl`, optional `includeGuide` | Reference, expiry, Tab summary, upload options and the guide if requested |
 | `get_tab` | optional `billId` detail filter | Title, public notes, revision, bill summaries, canonical people, contributions, bill-person mappings, pending matches, suggestions, totals and tasks. Filter details only, always label whole-Tab totals |
 | `update_tab` | `revision`, optional `title`, `notes` | Patch supplied fields only. Empty notes clear them. Return updated summary |
 | `match_people` | `revision`, `groups[]` with optional existing `id`, `name` and `members[]` of `{personId, expectedName}` | Assign listed bill people to existing or new Tab people, rename, combine or separate them. Return changed mappings, revision and remaining pending entries |
@@ -585,8 +585,9 @@ isolated owner. Record agent, plan, device, mode, permissions, date and
 observed results. Run the same checks on Work, Dots, Claude chat, Cowork,
 Muse and Grok Bot. Start without plugins or a linked Share account.
 
-1. GET the public guide and confirm its content. Open the Tab with a JSON
-   POST. Verify the correct title and a read using the bearer header.
+1. GET the public guide and confirm its content. Also start from a
+   copied prompt with a JSON POST and no prior guide fetch. Verify the
+   correct title and a read using the bearer header.
    Test owner access separately with a short-lived token.
 2. Attach the test photo to the conversation. Confirm the agent can send
    the actual attachment to Share and retrieve its preview. Test JPEG and
@@ -612,8 +613,10 @@ Muse and Grok Bot. Start without plugins or a linked Share account.
    use `FRONTEND_BIND_ADDRESS=127.0.0.1` in Compose. Forward bearer headers
    and bodies up to 10 MiB without redirects. Disable logging of private
    paths, headers and bodies. Verify the trusted proxy and rate limit settings.
-3. **Set `AGENT_ENABLED=true` on the backend and restart.** Test first with
-   a disposable Tab on staging. Run one backend instance or use sticky routing
+3. **Set `AGENT_ENABLED=true` in the Compose environment.** Recreate
+   both backend and frontend containers so the API and HTML agree.
+   Test first with a disposable Tab on staging. Run one backend instance
+   or use sticky routing
    for the in-memory references. Reopen after restarts. Set the flag back to
    false to disable the guide, API and new token creation. Existing tokens
    can still be revoked. Cleanup remains active.
@@ -623,11 +626,12 @@ Muse and Grok Bot. Start without plugins or a linked Share account.
    provider. Compare the example's IDs, cents, pending states and image
    with the owner and read-only views. Repeat on each target agent.
    Include the following regressions.
-   - Read the public guide without cookies or side effects. Confirm that
-     all staging URLs target staging and the disabled guide returns 404.
-     Verify access
-     is required for data, reject mixed credentials and expired references,
-     and check immediate revocation. Keep credentials out of API URLs.
+   - Check the initial HTML and HEAD on the home and edit pages. Verify
+     both guide paths and the inline guide agree on staging, including
+     the staging origin. Check both 404s and the absence of discovery
+     when disabled. Verify access is required for data, reject mixed
+     credentials and expired references, and check immediate revocation.
+     Keep credentials out of API URLs.
    - First-time guest with a nested or view-only link, a concurrently
      signed-in owner, and setup at 390×844 with keyboard open, clipboard
      denied, multiple tokens, two out-of-order uploads and no background

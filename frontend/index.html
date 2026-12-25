@@ -3,11 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="describedby" type="text/markdown" href="/agent.md" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>Share — split the bill</title>
   </head>
   <body>
+    <noscript data-agent-guide>Share HTTP API at /api/agent/v1/ — POST to open_tab or open_account with "includeGuide": true. See <a href="/agent.md">/agent.md</a> or the <a href="/llms.txt">plain-text guide</a>.</noscript>
     <div id="root"></div>
     <script src="/theme-init.js"></script>
     <script type="module" src="/src/main.tsx"></script>

@@ -78,7 +78,11 @@ func TestAgentEditWorkflow(t *testing.T) {
 			pool.Exec(ctx, `DELETE FROM agent_requests WHERE binding=$1`, agentBinding(tok.ID))
 			pool.Exec(ctx, `DELETE FROM agent_delete_previews WHERE binding=$1`, agentBinding(tok.ID))
 		})
-		return call(raw, "open_account", obj{}, 200)["accountRef"].(string)
+		account := call(raw, "open_account", obj{"includeGuide": true}, 200)
+		if account["guide"] != s.agentInstructions() {
+			t.Fatal("missing owner guide")
+		}
+		return account["accountRef"].(string)
 	}
 	auth := account()
 	private := call(auth, "create_bill", obj{"title": "Lunch", "notes": "owner note", "people": obj{"add": []obj{{"key": "p", "name": "Jo"}}}}, 201)
@@ -91,7 +95,10 @@ func TestAgentEditWorkflow(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE tabs SET edit_token=$2 WHERE id=$1`, tabID, token); err != nil {
 		t.Fatal(err)
 	}
-	opened := call("", "open_tab", obj{"editUrl": "https://app.test/edit/" + token}, 200)
+	opened := call("", "open_tab", obj{"editUrl": "https://app.test/edit/" + token, "includeGuide": true}, 200)
+	if opened["guide"] != s.agentInstructions() {
+		t.Fatal("missing guest guide")
+	}
 	guest := opened["tabRef"].(string)
 	privateView := call(guest, "get_bill", obj{"billId": privateID}, 200)
 	if _, exists := privateView["notes"]; exists {

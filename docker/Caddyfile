@@ -27,7 +27,8 @@
 		reverse_proxy backend:8080
 	}
 
-	handle /agent.md {
+	@guides path /agent.md /llms.txt
+	handle @guides {
 		reverse_proxy backend:8080
 	}
 
@@ -42,6 +43,19 @@
 	handle {
 		root * /srv
 		try_files {path} /index.html
+		@shell path / /index.html
+		handle @shell {
+			header Cache-Control "no-store"
+			@enabled expression `{env.AGENT_ENABLED} in ["1", "true", "True", "TRUE", "t", "T"]`
+			handle @enabled {
+				header Link "</agent.md>; rel=\"describedby\"; type=\"text/markdown\""
+				file_server
+			}
+			handle {
+				rewrite * /index-disabled.html
+				file_server
+			}
+		}
 		file_server
 	}
 }

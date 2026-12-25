@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Drawer } from 'vaul'
 import { Check, ChevronDown, Copy, Link2, Link2Off, Share2, X } from 'lucide-react'
-import { agentGuideURL } from '../lib/agent'
+import { agentGuidePrompt, agentGuideURL } from '../lib/agent'
 import { Button } from './ui/Button'
 
 export function ShareLinkDrawer({
@@ -31,7 +31,7 @@ export function ShareLinkDrawer({
   const busy = rotating || revoking
   const [manualPrompt, setManualPrompt] = useState(false)
   const agentPrompt = editing && agentEnabled && shareUrl
-    ? `Read ${agentGuideURL()} and use Share’s HTTP API for this Tab. Keep the edit link private. Before adding photos, name the Tab and say who can see them once for the batch, then proceed.
+    ? `${agentGuidePrompt('tab')} Keep the edit link private. Before adding photos, name the Tab and say who can see them once for the batch, then proceed.
 Edit link ${shareUrl}
 My instructions: `
     : ''

@@ -19,18 +19,29 @@ func TestAgentHTTPBoundary(t *testing.T) {
 	const origin = "https://staging.example"
 	cfg := &config.Config{PublicBaseURL: origin}
 	router := NewRouter(&Server{Cfg: cfg})
-	get := func(path string) *httptest.ResponseRecorder {
+	fetch := func(method, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		router.ServeHTTP(w, httptest.NewRequest(method, path, nil))
 		return w
 	}
-	if get("/agent.md").Code != 404 {
-		t.Fatal("disabled guide visible")
+	for _, path := range []string{"/agent.md", "/llms.txt"} {
+		if fetch("GET", path).Code != 404 || fetch("HEAD", path).Code != 404 {
+			t.Fatalf("disabled guide visible at %s", path)
+		}
 	}
 	cfg.AgentEnabled = true
-	guide := get("/agent.md")
-	if guide.Code != 200 || !strings.HasPrefix(guide.Header().Get("Content-Type"), "text/markdown") || !strings.Contains(guide.Body.String(), origin+"/api/agent/v1/") || strings.Contains(guide.Body.String(), "share.simeon.dev") || guide.Header().Get("Set-Cookie") != "" {
-		t.Fatal("guide origin or side effects")
+	guide := fetch("GET", "/agent.md").Body.String()
+	if !strings.Contains(guide, origin+"/api/agent/v1/") || strings.Contains(guide, "share.simeon.dev") {
+		t.Fatal("wrong guide origin")
+	}
+	for path, typ := range map[string]string{"/agent.md": "text/markdown", "/llms.txt": "text/plain"} {
+		for _, method := range []string{"GET", "HEAD"} {
+			w := fetch(method, path)
+			if w.Code != 200 || w.Header().Get("Content-Type") != typ+"; charset=utf-8" || w.Header().Get("Set-Cookie") != "" ||
+				(method == "HEAD" && w.Body.Len() != 0) || (method == "GET" && w.Body.String() != guide) {
+				t.Fatalf("unexpected guide response to %s %s", method, path)
+			}
+		}
 	}
 	token := "te_canary" + strings.Repeat("a", 37)
 	for _, tt := range []struct {
@@ -103,7 +114,11 @@ func TestAgentReferenceScopeAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := call("open_account", reader, "{}", 200)["accountRef"].(string)
+	account := call("open_account", reader, "{}", 200)
+	if _, included := account["guide"]; included {
+		t.Fatal("guide should only be returned on request")
+	}
+	ref := account["accountRef"].(string)
 	call("list_tabs", ref, "{}", 200)
 	call("begin_receipt_upload", ref, "{}", 403)
 	call("create_bill", ref, "{}", 403)
